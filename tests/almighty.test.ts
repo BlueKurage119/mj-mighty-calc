@@ -173,7 +173,7 @@ describe('万能牌の高目選択', () => {
     expect(out.ok).toBe(true)
     // 中置換: 役牌+ツモ. 支払いは (基本点切り上げ)×3 で親分がないこと
     const p = out.best!.payment
-    expect(p.detail).toContain('オール')
+    expect(p.tsumo).toMatchObject({ oya: 0, koPayers: 3 })
     expect(p.total % 300).toBe(0)
   })
 

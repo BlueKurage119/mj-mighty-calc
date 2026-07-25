@@ -756,6 +756,21 @@ button {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 8px;
+}
+
+/* 左カラム: 翻・符・ランクとその下の「＋N飜で◯◯」 */
+.sub-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* 右カラム: 本場込みの支払額と合計 (行数は本場・供託の有無で変わる) */
+.pay-detail {
+  flex: none;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .candidate-sub .rank {

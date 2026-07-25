@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { CalcOutcome, Candidate } from '../core/almighty'
-import { nextTierHint } from '../core/payment'
+import { formatAnnounce, formatTotal, formatWithBonusAnnounce, nextTierHint } from '../core/payment'
 import type { TileInstance } from '../core/tiles'
 import { YAKU_NAMES } from '../core/yakuNames'
 import { IconClose } from './icons'
@@ -22,14 +22,6 @@ function YakuList({ c }: { c: Candidate }) {
   )
 }
 
-/** ツモの点数申告 (例: 700オール / 子700・親1300) から「子」「親」の見出しを外し、数値をカンマ区切りにする */
-function formatTsumoAnnounce(detail: string): string {
-  return detail
-    .replace(/\s*\(.*\)$/, '')
-    .replace(/[子親]/g, '')
-    .replace(/\d+/g, (m) => Number(m).toLocaleString())
-}
-
 function CandidateCard({
   c,
   side,
@@ -45,6 +37,8 @@ function CandidateCard({
 }) {
   const hint = best ? nextTierHint(c.han, c.fu, c.yakuman, kiriage) : null
   const isYakuman = c.yakuman > 0
+  const withBonus = formatWithBonusAnnounce(c.payment)
+  const totalLine = formatTotal(c.payment)
   return (
     <div className={`candidate${best ? ' best' : ''}`}>
       <div className="candidate-head">
@@ -56,27 +50,28 @@ function CandidateCard({
           </span>
         </span>
         <span className="score">
-          <strong>
-            {side === 'ツモ'
-              ? formatTsumoAnnounce(c.payment.detail)
-              : c.payment.total.toLocaleString()}
-          </strong>
+          <strong>{formatAnnounce(c.payment)}</strong>
         </span>
       </div>
       <div className="candidate-sub">
-        {isYakuman ? (
-          <em className="rank yakuman-rank">{c.payment.rank}</em>
-        ) : (
-          <span>
-            {c.han}翻{c.fu > 0 ? ` ${c.fu}符` : ''}
-            {c.payment.rank && <em className="rank">{c.payment.rank}</em>}
-          </span>
-        )}
-        {side === 'ツモ' && (
-          <span className="pay-detail">合計 {c.payment.total.toLocaleString()}点</span>
+        <div className="sub-main">
+          {isYakuman ? (
+            <em className="rank yakuman-rank">{c.payment.rank}</em>
+          ) : (
+            <span>
+              {c.han}翻{c.fu > 0 ? ` ${c.fu}符` : ''}
+              {c.payment.rank && <em className="rank">{c.payment.rank}</em>}
+            </span>
+          )}
+          {hint && <div className="tier-hint">{hint}</div>}
+        </div>
+        {(withBonus || totalLine) && (
+          <div className="pay-detail">
+            {withBonus && <div>{withBonus}</div>}
+            {totalLine && <div>{totalLine}</div>}
+          </div>
         )}
       </div>
-      {hint && <div className="tier-hint">{hint}</div>}
       <YakuList c={c} />
     </div>
   )
