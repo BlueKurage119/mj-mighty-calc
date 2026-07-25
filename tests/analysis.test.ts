@@ -49,7 +49,7 @@ describe('聴牌分析 (analyzeWaits)', () => {
     const w5s = out.waits.find((w) => w.tile === 23)!
     expect(w5s.ron?.yaku[52]).toBe(1) // 役牌 中
     expect(w5s.remaining).toBe(3) // 手牌に1枚
-    expect(w5s.tsumo?.payment.detail).toContain('オール')
+    expect(w5s.tsumo?.payment.tsumo?.oya).toBe(0) // 怒涛の戦は親分の支払いがない
   })
 
   it('国士12種+万能牌: 13種すべてが待ち', () => {
