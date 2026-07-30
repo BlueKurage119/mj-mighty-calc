@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { calcAlmighty, calcAlmightyFirstTake, type HandInput } from '../src/core/almighty'
+import { analyzeWaits } from '../src/core/analysis'
 import { PRESETS } from '../src/core/options'
-import { EAST, SOUTH, type TileInstance } from '../src/core/tiles'
+import { calcPayment } from '../src/core/payment'
+import { EAST, NORTH as NORTH_WIND, SOUTH, type TileInstance } from '../src/core/tiles'
 
 // 短縮表記から TileInstance[] を作る: t('2m 3m 4m 東') / 赤5は '0m'
 const NAME_TO_ID: Record<string, number> = { 東: 28, 南: 29, 西: 30, 北: 31, 白: 32, 發: 33, 中: 34 }
@@ -313,5 +315,344 @@ describe('天和・地和 (#16)', () => {
       )
       expect(r.outcome.ok).toBe(false)
     })
+  })
+})
+
+// ---------- #24 隠し牌戦 ----------
+const hidden = PRESETS.hidden.options
+
+describe('隠し牌戦: 三人麻雀の牌構成', () => {
+  it('万能牌は二〜八萬に置換されない', () => {
+    // 3m4m の両面。四麻なら万能牌が 2m/5m になって和了できるが、三麻ではどちらも存在しない
+    const hand = {
+      ...baseInput,
+      concealed: t('3m 4m 2p 3p 4p 5p 6p 7p 2s 3s 4s 9s'),
+      winTile: t('9s')[0],
+    }
+    expect(calcAlmighty(hand, dotou).ok).toBe(true)
+    expect(calcAlmighty(hand, hidden).ok).toBe(false)
+  })
+
+  it('二〜八萬を含む入力は弾く', () => {
+    const out = calcAlmighty(
+      { ...baseInput, concealed: t('5m 5m 5m 2p 3p 4p 5p 6p 7p 2s 3s 4s'), winTile: t('4s')[0] },
+      hidden,
+    )
+    expect(out.ok).toBe(false)
+    expect(out.error).toContain('使用しません')
+  })
+
+  it('一萬・九萬は使える (萬子のドラ表示牌は一萬⇔九萬で循環する)', () => {
+    // ドラ表示牌 1m -> 三麻では 9m がドラ (四麻なら 2m)。ツモにして門前清自摸和で役を作る
+    const hand = {
+      ...baseInput,
+      concealed: t('9m 9m 9m 2p 3p 4p 5p 6p 7p 2s 3s 4s'),
+      winTile: t('4s')[0],
+      isTsumo: true,
+      doraIndicators: t('1m'),
+      seatWind: SOUTH,
+    }
+    const out = calcAlmighty(hand, { ...hidden, otafuku: false })
+    expect(out.ok).toBe(true)
+    expect(out.best!.dora.omote).toBe(3) // 9m×3
+    // 四麻の巡り (1m -> 2m) なら 9m はドラにならない
+    const four = calcAlmighty(hand, { ...hidden, tileSet: 'all', otafuku: false })
+    expect(four.best!.dora.omote).toBe(0)
+  })
+})
+
+describe('隠し牌戦: 共通役牌「役牌 北」', () => {
+  const opts = { ...hidden, otafuku: false }
+
+  it('北の刻子は「役牌 北」1翻 (自風・場風の北ではない)', () => {
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('北 北 北 2p 3p 4p 5p 6p 7p 2s 3s 4s'),
+        winTile: t('4s')[0],
+        seatWind: SOUTH,
+      },
+      opts,
+    )
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1) // 役牌 北
+    expect(out.best!.yaku[45]).toBeUndefined() // 場風 北 として出さない
+    expect(out.best!.yaku[49]).toBeUndefined() // 自風 北 として出さない
+    // ルールを切ると役なしになる (北だけが役の手)
+    expect(calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('北 北 北 2p 3p 4p 5p 6p 7p 2s 3s 4s'),
+        winTile: t('4s')[0],
+        seatWind: SOUTH,
+      },
+      { ...opts, northYakuhai: false },
+    ).ok).toBe(false)
+  })
+
+  it('北の暗槓も「役牌 北」1翻', () => {
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('2p 3p 4p 5p 6p 7p 2s 3s 4s'),
+        melds: [{ type: 'ankan', tiles: t('北 北 北 北') }],
+        winTile: t('4s')[0],
+        seatWind: SOUTH,
+      },
+      opts,
+    )
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1)
+  })
+
+  it('北の雀頭は役にならないが+2符で平和を否定する', () => {
+    // 234m は三麻に無いので筒子・索子で構成: 2p3p4p 5p6p7p 2s3s4s 7s8s[9s] 北北
+    const hand = {
+      ...baseInput,
+      concealed: t('2p 3p 4p 5p 6p 7p 2s 3s 4s 7s 8s 北'),
+      winTile: t('9s')[0],
+      seatWind: SOUTH,
+    }
+    // 北を役牌にしないルールなら 北北 雀頭でも平和が成立する
+    const off = calcAlmighty(hand, { ...opts, northYakuhai: false })
+    expect(off.ok).toBe(true)
+    expect(off.best!.yaku[33]).toBe(1) // 平和
+    expect(off.best!.fu).toBe(30)
+    // 隠し牌戦では平和が消える。北だけが役の手になるため和了できない
+    const on = calcAlmighty(hand, opts)
+    expect(on.ok).toBe(false)
+    expect(on.hadNoYaku).toBe(true)
+  })
+
+  it('北雀頭 + 自風の刻子: 自風の翻が失われない', () => {
+    // 南南南 2p3p4p 5p6p+万能牌 2s3s[4s] 北北。万能牌は 5p6p を埋めるしかないので
+    // 北は必ず雀頭になる (万能牌を北にすると 5p6p が孤立して和了形にならない)
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('南 南 南 2p 3p 4p 5p 6p 2s 3s 北 北'),
+        winTile: t('4s')[0],
+        seatWind: SOUTH,
+      },
+      opts,
+    )
+    expect(out.ok).toBe(true)
+    const best = out.best!
+    expect(best.yaku[47]).toBe(1) // 自風 南 (差し替えで失われていない)
+    expect(best.yaku[56]).toBeUndefined() // 北は雀頭なので役は付かない
+    expect(best.han).toBe(1)
+    // 20符 + 門前ロン10符 + 南の暗刻8符 + 両面0符 + 北北(役牌)雀頭2符 = 40符
+    expect(best.fu).toBe(40)
+    // 北を役牌にしないルールなら雀頭符が付かず 38 -> 40符 (同値) だが平和も付かない
+    expect(calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('南 南 南 2p 3p 4p 5p 6p 2s 3s 北 北'),
+        winTile: t('4s')[0],
+        seatWind: SOUTH,
+      },
+      { ...opts, northYakuhai: false },
+    ).best!.yaku[47]).toBe(1)
+  })
+
+  it('北刻子 + 自風が雀頭 (2枚): 自風雀頭の+2符を失わない', () => {
+    // 2p3p4p 5p6p7p 2s[3s]4s 北北北 南南 (嵌張ロン)。自風=南で南南が雀頭
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('2p 3p 4p 5p 6p 7p 2s 4s 北 北 北 南'),
+        winTile: t('3s')[0],
+        seatWind: SOUTH,
+      },
+      opts,
+    )
+    expect(out.ok).toBe(true)
+    const best = out.best!
+    expect(best.yaku[56]).toBe(1) // 役牌 北
+    // 20符 + 門前ロン10符 + 北の暗刻8符 + 嵌張2符 + 南南(自風)雀頭2符 = 42 -> 50符
+    expect(best.fu).toBe(50)
+  })
+
+  it('自風が北のときは二重計上しない', () => {
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('北 北 北 2p 3p 4p 5p 6p 7p 2s 3s 4s'),
+        winTile: t('4s')[0],
+        seatWind: NORTH_WIND,
+      },
+      { ...opts, playerCount: 4 },
+    )
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[49]).toBe(1) // 自風 北 (エンジンが native に付ける)
+    expect(out.best!.yaku[56]).toBeUndefined()
+    expect(out.best!.han).toBe(1)
+  })
+
+  it('役満では「役牌 北」を注入しない', () => {
+    // 字一色 + 小四喜: 東東東 南南南 西西西 北北 + 白白
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('東 東 東 南 南 南 西 西 西 北 北 白'),
+        winTile: t('白')[0],
+        seatWind: SOUTH,
+      },
+      opts,
+    )
+    expect(out.ok).toBe(true)
+    expect(out.best!.yakuman).toBeGreaterThanOrEqual(2)
+    expect(out.best!.yaku[56]).toBeUndefined()
+  })
+
+  it('七対子の北2枚は符が25のまま', () => {
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('1m 1m 9m 9m 1p 1p 3p 3p 5p 5p 北 北'),
+        winTile: t('7s')[0],
+        seatWind: SOUTH,
+      },
+      opts,
+    )
+    expect(out.ok).toBe(true)
+    expect(out.best!.fu).toBe(25)
+    expect(out.best!.yaku[28]).toBe(2) // 七対子
+  })
+})
+
+describe('隠し牌戦: お多福', () => {
+  const opts = { ...hidden, northYakuhai: false }
+
+  it('4面張以下では付かない', () => {
+    // 2s3s4s 5s6s7s 1p1p1p 9m9m + 白 の単騎: 待ちは白のみ
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('2s 3s 4s 5s 6s 7s 1p 1p 1p 9m 9m 白'),
+        winTile: t('白')[0],
+        seatWind: SOUTH,
+      },
+      opts,
+    )
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[59]).toBeUndefined()
+  })
+
+  it('5面張以上で1種につき1飜 (懸賞役なのでお多福だけでは和了にならない)', () => {
+    // 万能牌があるため待ちが大きく広がる形
+    const concealed = t('2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s 7s')
+    const waits = analyzeWaits({ ...baseInput, concealed, seatWind: SOUTH }, opts)
+    expect(waits.ok).toBe(true)
+    const kinds = waits.waits.length
+    expect(kinds).toBeGreaterThanOrEqual(5)
+
+    const withOta = calcAlmighty(
+      { ...baseInput, concealed, winTile: t('7s')[0], seatWind: SOUTH, isTsumo: true },
+      opts,
+    )
+    const withoutOta = calcAlmighty(
+      { ...baseInput, concealed, winTile: t('7s')[0], seatWind: SOUTH, isTsumo: true },
+      { ...opts, otafuku: false },
+    )
+    expect(withOta.ok).toBe(true)
+    expect(withOta.best!.yaku[59]).toBe(Math.min(kinds - 4, 13))
+    expect(withOta.best!.han).toBe(withoutOta.best!.han + Math.min(kinds - 4, 13))
+  })
+
+  it('役満では付かない', () => {
+    const out = calcAlmighty(
+      {
+        ...baseInput,
+        concealed: t('東 東 東 南 南 南 西 西 西 北 北 白'),
+        winTile: t('白')[0],
+        seatWind: SOUTH,
+      },
+      { ...hidden },
+    )
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[59]).toBeUndefined()
+  })
+
+  it('天和・地和では付かない (待ちが存在しない)', () => {
+    const r = calcAlmightyFirstTake(
+      {
+        ...baseInput,
+        concealed: t('1m 1m 1m 1p 1p 1p 9p 9p 9p 1s 1s 1s 9s'),
+        seatWind: SOUTH,
+      },
+      hidden,
+    )
+    expect(r.outcome.ok).toBe(true)
+    expect(r.outcome.best!.yaku[59]).toBeUndefined()
+  })
+})
+
+describe('隠し牌戦: オープンリーチ', () => {
+  const opts = { ...hidden, otafuku: false, northYakuhai: false }
+  const hand = {
+    ...baseInput,
+    concealed: t('2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 中 中'),
+    winTile: t('5s')[0],
+    seatWind: SOUTH,
+    uraIndicators: t('4s'),
+  }
+
+  it('立直をオープンリーチ2翻に差し替えて+1翻する', () => {
+    const plain = calcAlmighty({ ...hand, riichi: true }, opts)
+    const open = calcAlmighty({ ...hand, riichi: true, openRiichi: true }, opts)
+    expect(plain.best!.yaku[36]).toBe(1) // 立直
+    expect(open.best!.yaku[36]).toBeUndefined()
+    expect(open.best!.yaku[57]).toBe(2) // オープンリーチ
+    expect(open.best!.han).toBe(plain.best!.han + 1)
+    // 裏ドラは従来どおり乗る
+    expect(open.best!.dora.ura).toBe(plain.best!.dora.ura)
+    expect(open.best!.dora.ura).toBeGreaterThan(0)
+  })
+
+  it('W立直をオープンダブルリーチ3翻に差し替えて+1翻する', () => {
+    const plain = calcAlmighty({ ...hand, doubleRiichi: true, riichi: true }, opts)
+    const open = calcAlmighty({ ...hand, doubleRiichi: true, riichi: true, openRiichi: true }, opts)
+    expect(plain.best!.yaku[29]).toBe(2) // ダブル立直
+    expect(open.best!.yaku[29]).toBeUndefined()
+    expect(open.best!.yaku[58]).toBe(3) // オープンダブルリーチ
+    expect(open.best!.han).toBe(plain.best!.han + 1)
+  })
+})
+
+describe('隠し牌戦: 三麻のツモ損支払い', () => {
+  it('子ツモ 8翻40符 (倍満) は 4,000・8,000 で合計12,000点', () => {
+    // チュートリアル画像の再現: 子・ツモ・倍満はツモ損ありで12,000点になる
+    // (四人麻雀なら 4,000・4,000・8,000 = 16,000点)
+    const p = calcPayment({
+      han: 8,
+      fu: 40,
+      yakuman: 0,
+      isTsumo: true,
+      mode: 'standard',
+      isDealer: false,
+      koPayers: 1, // 三麻の子ツモ: 親+子1人
+      dealerPays: true,
+      kiriage: false,
+    })
+    expect(p.tsumo).toMatchObject({ koEach: 4000, oya: 8000, koPayers: 1 })
+    expect(p.total).toBe(12000)
+    expect(p.rank).toBe('倍満')
+  })
+
+  it('親ツモ 8翻 (倍満) は子2人から8,000ずつで合計16,000点', () => {
+    const p = calcPayment({
+      han: 8,
+      fu: 40,
+      yakuman: 0,
+      isTsumo: true,
+      mode: 'standard',
+      isDealer: true,
+      koPayers: 2, // 三麻の親ツモ: 子2人
+      dealerPays: true,
+      kiriage: false,
+    })
+    expect(p.tsumo).toMatchObject({ koEach: 8000, oya: 0, koPayers: 2 })
+    expect(p.total).toBe(16000)
   })
 })

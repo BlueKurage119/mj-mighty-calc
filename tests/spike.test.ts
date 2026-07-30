@@ -255,4 +255,108 @@ describe('riichi-rs-bundlers spike', () => {
     expect(r.yaku[Yaku.Chuurenpoto9Sides]).toBe(26)
     expect(r.yaku[Yaku.Tenhou]).toBe(13)
   })
+
+  // ---------- #24 共通役牌「役牌 北」の実装が依存するエンジン挙動 ----------
+  // 北を役牌にするオプションはないため、風スロット (bakaze/jikaze) の一方に北を入れて
+  // エンジン自身に役牌として計算させる。以下はその前提条件を固定するもの。
+
+  /** 234m 567m 2p3p+[4p]ロン + 指定の3枚1組 + 指定の雀頭 */
+  function ronHand(set: number[], pair: number[], o: Record<string, unknown>) {
+    return calc({
+      closed_part: [Tile.M2, Tile.M3, Tile.M4, Tile.M5, Tile.M6, Tile.M7, Tile.P2, Tile.P3,
+        ...set, ...pair] as never,
+      open_part: [],
+      options: { bakaze: Tile.East, jikaze: Tile.South, tile_discarded_by_someone: Tile.P4, ...o },
+    })
+  }
+  const HAKU3 = [Tile.Haku, Tile.Haku, Tile.Haku]
+  const NORTH3 = [Tile.North, Tile.North, Tile.North]
+
+  it('符は10符単位に切り上げて返る (自前で+2符すると二重丸めになる)', () => {
+    // 20符 + 門前ロン10符 + 白の暗刻(幺九牌)8符 = 38符 -> 40符
+    const r = ronHand(HAKU3, [Tile.East, Tile.East], { bakaze: Tile.North, jikaze: Tile.West })
+    expect(r.is_agari).toBe(true)
+    expect(r.fu).toBe(40)
+  })
+
+  it('役牌の雀頭は+2符、連風牌の雀頭は+4符 (10符単位の丸めをまたぐ)', () => {
+    // 上と同じ38符の手で雀頭を東東にし、東の役牌性だけを変える
+    const single = ronHand(HAKU3, [Tile.East, Tile.East], { bakaze: Tile.East, jikaze: Tile.West })
+    expect(single.fu).toBe(40) // 38 + 2 = 40
+    const double = ronHand(HAKU3, [Tile.East, Tile.East], { bakaze: Tile.East, jikaze: Tile.East })
+    expect(double.fu).toBe(50) // 38 + 4 = 42 -> 50
+  })
+
+  it('風スロットに北を入れると北の刻子に役が付く (jikaze=49 / bakaze=45)', () => {
+    // 北北北 + 白白 の手。北が役牌でなければ役なしになる
+    expect(() => ronHand(NORTH3, [Tile.Haku, Tile.Haku], {})).toThrow(/no yaku/)
+    const viaJikaze = ronHand(NORTH3, [Tile.Haku, Tile.Haku], { jikaze: Tile.North })
+    expect(viaJikaze.yaku[Yaku.OwnWindNorth]).toBe(1)
+    expect(viaJikaze.fu).toBe(40)
+    const viaBakaze = ronHand(NORTH3, [Tile.Haku, Tile.Haku], { bakaze: Tile.North })
+    expect(viaBakaze.yaku[Yaku.RoundWindNorth]).toBe(1)
+    expect(viaBakaze.fu).toBe(40)
+  })
+
+  it('disabled_yaku に45を含めると「場風 北」も消える (場風スロット利用時は45を残す必要がある)', () => {
+    const opts = { bakaze: Tile.North, disabled_yaku: [42, 43, 44, 45] }
+    expect(() => ronHand(NORTH3, [Tile.Haku, Tile.Haku], opts)).toThrow(/no yaku/)
+    const kept = ronHand(NORTH3, [Tile.Haku, Tile.Haku], {
+      bakaze: Tile.North,
+      disabled_yaku: [42, 43, 44],
+    })
+    expect(kept.yaku[Yaku.RoundWindNorth]).toBe(1)
+  })
+
+  it('差し替えるスロットの選び方で雀頭符が変わる (枚数2枚の風は退避させられない)', () => {
+    // 234m 567m 2p[3p]4p 北北北 南南 を嵌張ロン。自風=南で南南が雀頭 (2枚)
+    const hand = [Tile.M2, Tile.M3, Tile.M4, Tile.M5, Tile.M6, Tile.M7, Tile.P2, Tile.P4,
+      ...NORTH3, Tile.South, Tile.South]
+    const run = (o: Record<string, unknown>) =>
+      calc({
+        closed_part: hand as never,
+        open_part: [],
+        options: { bakaze: Tile.East, jikaze: Tile.South, tile_discarded_by_someone: Tile.P3, ...o },
+      })
+    // 場風スロットを退避: 自風=南 が残るので南南の雀頭符+2が生きる (20+10+8+2+2=42 -> 50符)
+    expect(run({ bakaze: Tile.North }).fu).toBe(50)
+    // 自風スロットを退避: 南が役牌でなくなり雀頭符を失う (20+10+8+2=40符)
+    expect(run({ jikaze: Tile.North }).fu).toBe(40)
+  })
+
+  it('七対子の北2枚は雀頭符が付かない (25符固定・差し替えは無害)', () => {
+    // 1m1m 9m9m 1p1p 3p3p 5p5p 北北 + 7s[7s]ロン
+    const hand = [Tile.M1, Tile.M1, Tile.M9, Tile.M9, Tile.P1, Tile.P1, Tile.P3, Tile.P3,
+      Tile.P5, Tile.P5, Tile.North, Tile.North, Tile.S7]
+    const run = (o: Record<string, unknown>) =>
+      calc({
+        closed_part: hand as never,
+        open_part: [],
+        options: { bakaze: Tile.East, jikaze: Tile.South, tile_discarded_by_someone: Tile.S7, ...o },
+      })
+    expect(run({}).fu).toBe(25)
+    expect(run({ jikaze: Tile.North }).fu).toBe(25)
+    expect(run({ jikaze: Tile.North }).yaku[Yaku.Chiitoitsu]).toBe(2)
+  })
+
+  it('W立直は役ID29の2翻で返り、立直(36)は併記されない', () => {
+    const r = ronHand(HAKU3, [Tile.Haku, Tile.Haku], { riichi: true, double_riichi: true })
+    expect(r.yaku[Yaku.DaburuRiichi]).toBe(2)
+    expect(r.yaku[Yaku.Riichi]).toBeUndefined()
+  })
+
+  // ---------- #24 お多福が依存する hairi の待ち列挙 ----------
+  it('hairi は萬子の1〜4も待ちとして返す (お多福の面張数が狂わないこと)', () => {
+    // 2m3m 234p 567p 234s 9s9s -> 1m/4m待ち
+    const r = calc({
+      closed_part: [Tile.M2, Tile.M3, Tile.P2, Tile.P3, Tile.P4, Tile.P5, Tile.P6, Tile.P7,
+        Tile.S2, Tile.S3, Tile.S4, Tile.S9, Tile.S9],
+      open_part: [],
+      options: { bakaze: Tile.East, jikaze: Tile.South },
+      calc_hairi: true,
+    })
+    expect(r.hairi?.now).toBe(0)
+    // hairi の牌IDは0始まりなので +1 して比較する (backend.ts の補正と同じ)
+    expect(r.hairi?.wait.map((t) => t + 1).sort((a, b) => a - b)).toEqual([1, 4])
+  })
 })

@@ -17,6 +17,22 @@ export const CHUN = 34
 
 export const ALL_TILES: TileId[] = Array.from({ length: 34 }, (_, i) => i + 1)
 
+/** 使用する牌の種類。'sanma' は三人麻雀 (二〜八萬を抜く) */
+export type TileSet = 'all' | 'sanma'
+
+/** 三人麻雀の使用牌 (二萬〜八萬を除く31種) */
+export const SANMA_TILES: TileId[] = ALL_TILES.filter((t) => t < 2 || t > 8)
+
+/** そのルールで使用する牌か */
+export function isUsableTile(t: TileId, set: TileSet): boolean {
+  return set === 'all' || t < 2 || t > 8
+}
+
+/** 万能牌の置換先・待ち牌の候補となる牌一覧 */
+export function tilesFor(set: TileSet): TileId[] {
+  return set === 'sanma' ? SANMA_TILES : ALL_TILES
+}
+
 export function isHonor(t: TileId): boolean {
   return t >= 28
 }
@@ -42,10 +58,14 @@ export function isFive(t: TileId): boolean {
   return numOf(t) === 5
 }
 
-/** ドラ表示牌 → ドラ牌 */
-export function doraFromIndicator(ind: TileId): TileId {
+/**
+ * ドラ表示牌 → ドラ牌。
+ * 三人麻雀は萬子が一萬・九萬のみのため、萬子は一萬⇔九萬で循環する。
+ */
+export function doraFromIndicator(ind: TileId, set: TileSet = 'all'): TileId {
   if (ind <= 27) {
     const n = numOf(ind)
+    if (set === 'sanma' && suitOf(ind) === 'm') return n === 9 ? 1 : 9
     return n === 9 ? ind - 8 : ind + 1
   }
   if (isWind(ind)) return ind === NORTH ? EAST : ind + 1

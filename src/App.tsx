@@ -6,6 +6,7 @@ import {
   EAST,
   NORTH,
   compareTiles,
+  isUsableTile,
   suitOf,
   tileName,
   type TileId,
@@ -24,6 +25,27 @@ type Popup = null | { kind: 'tenkey'; target: TenkeyTarget } | { kind: 'luck' }
 
 const WIND_LABELS: Record<number, string> = { 28: '東', 29: '南', 30: '西', 31: '北' }
 const WINDS: TileId[] = [EAST, EAST + 1, EAST + 2, NORTH]
+
+/** 選べる自風。三人麻雀に北家はいない */
+function seatWindsFor(options: RuleOptions): TileId[] {
+  return options.playerCount === 3 ? WINDS.filter((w) => w !== NORTH) : WINDS
+}
+
+/** 選べる場風。東風戦は東のみ */
+function roundWindsFor(options: RuleOptions): TileId[] {
+  return options.roundWindEastOnly ? [EAST] : WINDS
+}
+
+/** ツモ時に支払う子の最大人数 (親は他家全員、子は親を除いた他家の数) */
+function maxKoPayersFor(options: RuleOptions, isDealer: boolean): number {
+  return isDealer ? options.playerCount - 1 : options.playerCount - 2
+}
+
+/** そのルール・自風での既定のツモ払い人数 (三麻はツモ損になる) */
+function defaultKoPayers(options: RuleOptions, seatWind: TileId): number {
+  if (options.payment !== 'standard') return options.playerCount - 1
+  return maxKoPayersFor(options, seatWind === EAST)
+}
 const MELD_LABELS: Record<MeldType, string> = {
   chi: 'チー',
   pon: 'ポン',
@@ -52,6 +74,7 @@ export default function App() {
   const [roundWind, setRoundWind] = useState<TileId>(EAST)
   const [luck, setLuck] = useState<LuckState>({
     riichiState: 'none',
+    openRiichi: false,
     ippatsu: false,
     rinshan: false,
     chankan: false,
@@ -69,7 +92,10 @@ export default function App() {
   )
   const isStandard = options.payment === 'standard'
   const isDealer = isStandard && seatWind === EAST
+  const seatWinds = seatWindsFor(options)
+  const roundWinds = roundWindsFor(options)
   const riichiOn = luck.riichiState !== 'none'
+  const openRiichiOn = options.openRiichi && riichiOn && luck.openRiichi
   const hasOpenMeld = melds.some((m) => m.type !== 'ankan' && m.tiles.length > 0)
   const activeMelds = melds.filter((m) => m.tiles.length > 0)
   const hasAnyMeld = activeMelds.length > 0
@@ -91,6 +117,9 @@ export default function App() {
   }, [allUsed])
 
   function canUse(tile: TileInstance, extraUsed: Map<TileId, number> | null = null): string | null {
+    if (!isUsableTile(tile.t, options.tileSet)) {
+      return `${tileName(tile.t)}はこのルールでは使用しません`
+    }
     const used = (usedCount.get(tile.t) ?? 0) + (extraUsed?.get(tile.t) ?? 0)
     if (used >= 4) return `${tileName(tile.t)}は4枚使用済みです`
     if (tile.red && redUsed.has(suitOf(tile.t))) return '赤5は各色1枚までです'
@@ -217,7 +246,9 @@ export default function App() {
     setLuck((l) => ({
       ...l,
       firstTake: false,
-      ...(newType !== 'ankan' ? { riichiState: 'none' as const, ippatsu: false } : {}),
+      ...(newType !== 'ankan'
+        ? { riichiState: 'none' as const, ippatsu: false, openRiichi: false }
+        : {}),
     }))
     return null
   }
@@ -295,10 +326,27 @@ export default function App() {
   }
 
   function selectPreset(id: PresetId) {
+    const next = PRESETS[id].options
     setPresetId(id)
     setOverrides({})
-    const std = PRESETS[id].options.payment === 'standard'
-    setLuck((l) => ({ ...l, koPayers: std && seatWind !== EAST ? 2 : 3 }))
+
+    // 牌構成が変わると使えなくなる牌 (三麻の二〜八萬など) が残るため落とす
+    const usable = (x: TileInstance) => isUsableTile(x.t, next.tileSet)
+    setHand((h) => h.filter(usable))
+    setMelds((ms) => ms.filter((m) => m.tiles.every(usable)))
+    setDoraInd((d) => d.filter(usable))
+    setUraInd((u) => u.filter(usable))
+
+    // 選べなくなった風は東に戻す
+    const nextSeat = seatWindsFor(next).includes(seatWind) ? seatWind : EAST
+    if (nextSeat !== seatWind) setSeatWind(nextSeat)
+    if (!roundWindsFor(next).includes(roundWind)) setRoundWind(EAST)
+
+    setLuck((l) => ({
+      ...l,
+      koPayers: defaultKoPayers(next, nextSeat),
+      openRiichi: next.openRiichi ? l.openRiichi : false,
+    }))
   }
 
   function toggle<K extends keyof RuleOptions>(key: K, value: RuleOptions[K]) {
@@ -344,6 +392,7 @@ export default function App() {
       roundWind,
       riichi: luck.riichiState === 'riichi',
       doubleRiichi: luck.riichiState === 'double',
+      openRiichi: openRiichiOn,
       ippatsu: riichiOn && luck.ippatsu,
       afterKan: false, // 嶺上/搶槓は和了計算時に側別で上書き
       lastTile: luck.lastTile,
@@ -352,7 +401,7 @@ export default function App() {
       koPayers: luck.koPayers,
       dealerPays: luck.dealerPays,
     }),
-    [activeMelds, seatWind, roundWind, luck, riichiOn, doraInd, uraInd],
+    [activeMelds, seatWind, roundWind, luck, riichiOn, openRiichiOn, doraInd, uraInd],
   )
 
   // 13枚相当: 末尾を和了牌としてツモ・ロン両方を計算。和了形でなければ何切る
@@ -492,7 +541,7 @@ export default function App() {
                 <button
                   key={w}
                   className={options.roundWindYaku && roundWind === w ? 'on' : ''}
-                  disabled={!options.roundWindYaku}
+                  disabled={!options.roundWindYaku || !roundWinds.includes(w)}
                   onClick={() => setRoundWind(w)}
                 >
                   {WIND_LABELS[w]}
@@ -507,9 +556,12 @@ export default function App() {
                 <button
                   key={w}
                   className={seatWind === w ? 'on' : ''}
+                  disabled={!seatWinds.includes(w)}
                   onClick={() => {
                     setSeatWind(w)
-                    if (isStandard) setLuck((l) => ({ ...l, koPayers: w === EAST ? 3 : 2 }))
+                    if (isStandard) {
+                      setLuck((l) => ({ ...l, koPayers: defaultKoPayers(options, w) }))
+                    }
                   }}
                 >
                   {WIND_LABELS[w]}
@@ -740,6 +792,8 @@ export default function App() {
           isStandard={isStandard}
           isDealer={isDealer}
           isEast={seatWind === EAST}
+          allowOpenRiichi={options.openRiichi}
+          maxKoPayers={maxKoPayersFor(options, isDealer)}
           onClose={() => setPopup(null)}
         />
       )}

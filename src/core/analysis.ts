@@ -3,13 +3,15 @@ import { calcAlmighty, type Candidate, type CalcOutcome, type HandInput } from '
 import { calcHairi } from './backend'
 import type { RuleOptions } from './options'
 import {
-  ALL_TILES,
   countByTile,
+  isUsableTile,
   suitOf,
   tileName,
+  tilesFor,
   type TileId,
   type TileInstance,
 } from './tiles'
+import { enumerateWaits } from './waits'
 
 /**
  * 和了牌・ツモロン区別を除いた手の状況。
@@ -71,7 +73,11 @@ export interface DiscardsOutcome {
   discards: DiscardInfo[]
 }
 
-function validateTiles(input: AnalysisInput, expectedConcealed: number): string | null {
+function validateTiles(
+  input: AnalysisInput,
+  expectedConcealed: number,
+  opts: RuleOptions,
+): string | null {
   for (const m of input.melds) {
     const need = m.type === 'chi' || m.type === 'pon' ? 3 : 4
     if (m.tiles.length !== need) return '副露の牌数が不正です'
@@ -85,6 +91,8 @@ function validateTiles(input: AnalysisInput, expectedConcealed: number): string 
     ...input.doraIndicators,
     ...input.uraIndicators,
   ]
+  const unusable = all.find((x) => !isUsableTile(x.t, opts.tileSet))
+  if (unusable) return `${tileName(unusable.t)}はこのルールでは使用しません`
   for (const [t, c] of countByTile(all.map((x) => x.t))) {
     if (c > 4) return `${tileName(t)} が5枚以上あります`
   }
@@ -143,6 +151,7 @@ function cachedCalcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
     input.roundWind,
     input.riichi,
     input.doubleRiichi,
+    !!input.openRiichi,
     input.ippatsu,
     input.afterKan,
     input.lastTile,
@@ -168,20 +177,16 @@ function cachedCalcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
  * 待ちの発見は hairi (万能牌34置換のunion)、点数は calcAlmighty で計算する。
  */
 export function analyzeWaits(input: AnalysisInput, opts: RuleOptions): WaitsOutcome {
-  const err = validateTiles(input, 12 - 3 * input.melds.length)
+  const err = validateTiles(input, 12 - 3 * input.melds.length, opts)
   if (err) return { ok: false, error: err, tenpai: false, waits: [] }
 
   const ids = input.concealed.map((x) => x.t)
   const melds = backendMelds(input)
-  const waitSet = new Set<TileId>()
-  for (const sub of ALL_TILES) {
-    const h = calcHairi([...ids, sub].sort((a, b) => a - b), melds)
-    if (h && h.now === 0) for (const w of h.waits) waitSet.add(w)
-  }
-  if (waitSet.size === 0) return { ok: true, tenpai: false, waits: [] }
+  const waitTiles = enumerateWaits({ concealedIds: ids, melds, tileSet: opts.tileSet })
+  if (waitTiles.length === 0) return { ok: true, tenpai: false, waits: [] }
 
   const waits: WaitInfo[] = []
-  for (const w of [...waitSet].sort((a, b) => a - b)) {
+  for (const w of waitTiles) {
     const winTile: TileInstance = { t: w }
     const ron = cachedCalcAlmighty({ ...input, winTile, isTsumo: false, firstTake: false }, opts)
     const tsumo = cachedCalcAlmighty({ ...input, winTile, isTsumo: true, firstTake: false }, opts)
@@ -211,46 +216,32 @@ function removeOneTile(concealed: TileInstance[], tile: TileId): TileInstance[] 
  * 計算し、点数範囲 (scoreRange) を付与する。
  */
 export function analyzeDiscards(input: AnalysisInput, opts: RuleOptions): DiscardsOutcome {
-  const err = validateTiles(input, 13 - 3 * input.melds.length)
+  const err = validateTiles(input, 13 - 3 * input.melds.length, opts)
   if (err) return { ok: false, error: err, tsumoWinPossible: false, discards: [] }
 
   const ids = input.concealed.map((x) => x.t)
   const realCounts = countByTile(ids)
   const melds = backendMelds(input)
 
+  // 万能牌の解釈次第で既に和了形になっているか (ツモ番で和了できる)
   let tsumoWinPossible = false
-  const discardWaits = new Map<TileId, Set<TileId>>()
-  for (const sub of ALL_TILES) {
-    const h = calcHairi([...ids, sub].sort((a, b) => a - b), melds)
-    if (h === null) {
-      // この解釈では既に和了形
+  for (const sub of tilesFor(opts.tileSet)) {
+    if (calcHairi([...ids, sub].sort((a, b) => a - b), melds) === null) {
       tsumoWinPossible = true
-      continue
-    }
-    if (h.now !== 0) continue
-    for (const [d, ws] of h.waitsAfterDiscard) {
-      if (!realCounts.has(d)) continue // 万能牌(置換牌)自体は打牌できない
-      let set = discardWaits.get(d)
-      if (!set) discardWaits.set(d, (set = new Set()))
-      for (const w of ws) set.add(w)
+      break
     }
   }
 
-  // calcHairi の waitsAfterDiscard は「捨てた牌自身」を待ちから除外するため、捨て牌のみが
-  // 待ちになる打牌候補は waitsAfterDiscard に一切現れず、その打牌エントリ自体が生成されない。
-  // 例: 555m/555p/555s ポン + 2m2m南南 で 南 を切ると 2m/南 のシャンポンだが、片割れの
-  // 南 は振聴のため waitsAfterDiscard から消え、打南の行ごと欠落する。
-  // 実牌の各種について打牌後の手牌の待ちを直接発見し (calcHairi の wait は待ち計算で
-  // 捨て牌を除外しないため振聴牌も含む)、候補集合に無ければ seed して拾う。
+  // 打牌候補は「打牌後の手牌 (実牌) + 万能牌」の待ちを実牌の各種について直接求める。
+  // calcHairi の waitsAfterDiscard は使わない: (a)「捨てた牌自身」を構造的に待ちから
+  // 除外するため振聴の打牌候補が行ごと欠落する (例: 555m/555p/555s ポン + 2m2m南南 で
+  // 打南は 2m/南 のシャンポンだが南が消える)、(b) 既に和了形になる置換は waitsAfterDiscard
+  // を返さないため、その置換由来の待ちが打牌候補から抜け落ちる。
+  const discardWaits = new Map<TileId, Set<TileId>>()
   for (const tile of realCounts.keys()) {
-    if (discardWaits.has(tile)) continue
     const afterIds = removeOneTile(input.concealed, tile).map((x) => x.t)
-    const ws = new Set<TileId>()
-    for (const sub of ALL_TILES) {
-      const h = calcHairi([...afterIds, sub].sort((a, b) => a - b), melds)
-      if (h && h.now === 0) for (const w of h.waits) ws.add(w)
-    }
-    if (ws.size > 0) discardWaits.set(tile, ws)
+    const ws = enumerateWaits({ concealedIds: afterIds, melds, tileSet: opts.tileSet })
+    if (ws.length > 0) discardWaits.set(tile, new Set(ws))
   }
 
   const discards: DiscardInfo[] = [...discardWaits.entries()]

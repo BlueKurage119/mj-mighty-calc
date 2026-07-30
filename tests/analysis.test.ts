@@ -332,3 +332,99 @@ describe('何切る分析 (analyzeDiscards)', () => {
     expect(d2.max).toBeGreaterThan(d1.max)
   })
 })
+
+// ---------- #24 隠し牌戦 ----------
+const hidden = PRESETS.hidden.options
+
+describe('隠し牌戦の分析', () => {
+  it('待ち列挙から二〜八萬が除かれる', () => {
+    // 3m4m の両面。四麻なら 2m/5m 待ちだが三麻ではどちらも存在しない
+    const concealed = t('3m 4m 2p 3p 4p 5p 6p 7p 2s 3s 4s 9s')
+    const four = analyzeWaits({ ...baseInput, concealed }, PRESETS.shura.options)
+    expect(four.waits.map((w) => w.tile)).toContain(2) // 2m
+    expect(four.waits.map((w) => w.tile)).toContain(5) // 5m
+    const three = analyzeWaits({ ...baseInput, concealed }, hidden)
+    expect(three.waits.map((w) => w.tile).filter((x) => x >= 2 && x <= 8)).toEqual([])
+  })
+
+  it('二〜八萬を含む手牌はエラーになる', () => {
+    const out = analyzeWaits({ ...baseInput, concealed: t('5m 5m 5m 2p 3p 4p 5p 6p 7p 2s 3s 4s') }, hidden)
+    expect(out.ok).toBe(false)
+    expect(out.error).toContain('使用しません')
+  })
+
+  it('お多福が待ち分析の点数に乗る', () => {
+    const concealed = t('2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s 7s')
+    const withOta = analyzeWaits({ ...baseInput, concealed }, hidden)
+    const withoutOta = analyzeWaits({ ...baseInput, concealed }, { ...hidden, otafuku: false })
+    expect(withOta.tenpai).toBe(true)
+    // 待ち牌の集合は変わらない (お多福は懸賞役なので和了形の判定には影響しない)
+    expect(withOta.waits.map((w) => w.tile)).toEqual(withoutOta.waits.map((w) => w.tile))
+    const kinds = withOta.waits.length
+    expect(kinds).toBeGreaterThanOrEqual(5)
+    const expected = Math.min(kinds - 4, 13)
+    for (const w of withOta.waits) {
+      if (!w.tsumo) continue
+      expect(w.tsumo.yaku[59]).toBe(expected)
+      const plain = withoutOta.waits.find((x) => x.tile === w.tile)!
+      expect(w.tsumo.han).toBe(plain.tsumo!.han + expected)
+    }
+  })
+
+  it('お多福が何切る分析の点数レンジに乗る', () => {
+    const concealed = t('2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s 7s 9s')
+    const withOta = analyzeDiscards({ ...baseInput, concealed }, hidden)
+    const withoutOta = analyzeDiscards({ ...baseInput, concealed }, { ...hidden, otafuku: false })
+    expect(withOta.ok).toBe(true)
+    expect(withOta.discards.length).toBeGreaterThan(0)
+    for (const d of withOta.discards) {
+      const plain = withoutOta.discards.find((x) => x.tile === d.tile)!
+      // 打牌候補と待ちの集合はお多福の有無で変わらない
+      expect(d.waits).toEqual(plain.waits)
+      if (!d.scoreRange || !plain.scoreRange) continue
+      // 5面張以上の打牌はお多福で点数が上がる
+      if (d.waits.length >= 5) expect(d.scoreRange.max).toBeGreaterThan(plain.scoreRange.max)
+      else expect(d.scoreRange.max).toBe(plain.scoreRange.max)
+    }
+  })
+
+  it('打牌候補の待ち種類数はお多福の翻数と整合する (面張数 = お多福 + 4)', () => {
+    const concealed = t('2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s 7s 9s')
+    const out = analyzeDiscards({ ...baseInput, concealed }, hidden)
+    for (const d of out.discards) {
+      if (d.waits.length < 5) continue
+      const after = (() => {
+        const idx = concealed.findIndex((x) => x.t === d.tile)
+        return concealed.filter((_, i) => i !== idx)
+      })()
+      // その打牌後の手牌でロン計算し、お多福の翻数が待ち種類数と一致することを確認
+      const w = d.waits[0]
+      const r = calcAlmighty(
+        { ...baseInput, concealed: after, winTile: { t: w }, isTsumo: true, firstTake: false },
+        hidden,
+      )
+      if (!r.ok || r.best!.yakuman > 0) continue
+      expect(r.best!.yaku[59]).toBe(Math.min(d.waits.length - 4, 13))
+    }
+  })
+
+  it('北の共通役牌が待ち分析に反映される', () => {
+    // 北北北 2p3p4p 5p6p7p 2s3s 9s。4s ロンは万能牌が 9s になるしかなく、
+    // 北が役牌でなければ役なしでロンできない
+    const concealed = t('北 北 北 2p 3p 4p 5p 6p 7p 2s 3s 9s')
+    const on = analyzeWaits({ ...baseInput, concealed }, { ...hidden, otafuku: false })
+    const off = analyzeWaits(
+      { ...baseInput, concealed },
+      { ...hidden, otafuku: false, northYakuhai: false },
+    )
+    const FOUR_S = 22
+    const onWait = on.waits.find((w) => w.tile === FOUR_S)!
+    const offWait = off.waits.find((w) => w.tile === FOUR_S)!
+    expect(onWait).toBeDefined()
+    expect(offWait).toBeDefined()
+    expect(onWait.ron?.yaku[56]).toBe(1) // 役牌 北
+    expect(offWait.ron).toBeNull() // 北が役牌でないと役なしでロンできない
+    // 待ち牌の集合自体はルールに依らない
+    expect(on.waits.map((w) => w.tile)).toEqual(off.waits.map((w) => w.tile))
+  })
+})

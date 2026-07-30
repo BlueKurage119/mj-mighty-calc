@@ -3,6 +3,8 @@
 
 export interface LuckState {
   riichiState: 'none' | 'riichi' | 'double'
+  /** オープンリーチ (立直/W立直と併用。ルールが対応している場合のみ) */
+  openRiichi: boolean
   ippatsu: boolean
   /** 嶺上開花 (ツモ側の結果にのみ適用) */
   rinshan: boolean
@@ -31,8 +33,8 @@ export function luckSummary(
 ): string {
   const parts: string[] = []
   if (s.firstTake) parts.push(isEast ? '天和' : '地和')
-  if (s.riichiState === 'riichi') parts.push('立直')
-  if (s.riichiState === 'double') parts.push('W立直')
+  if (s.riichiState === 'riichi') parts.push(s.openRiichi ? 'オープンリーチ' : '立直')
+  if (s.riichiState === 'double') parts.push(s.openRiichi ? 'オープンW立直' : 'W立直')
   if (s.riichiState !== 'none' && s.ippatsu) parts.push('一発')
   if (s.rinshan) parts.push('嶺上')
   if (s.chankan) parts.push('搶槓')
@@ -49,6 +51,8 @@ export function LuckSheet({
   isStandard,
   isDealer,
   isEast,
+  allowOpenRiichi,
+  maxKoPayers,
   onClose,
 }: {
   state: LuckState
@@ -61,6 +65,10 @@ export function LuckSheet({
   isDealer: boolean
   /** 自風が東家か (天和/地和のラベル切り替えに使用。isDealerは方式限定の意味のため流用しない) */
   isEast: boolean
+  /** オープンリーチのあるルールか */
+  allowOpenRiichi: boolean
+  /** ツモ時に支払う子の最大人数 (親は他家全員、子は親を除いた他家の数) */
+  maxKoPayers: number
   onClose: () => void
 }) {
   const riichiOn = state.riichiState !== 'none'
@@ -80,7 +88,7 @@ export function LuckSheet({
             <button
               className={state.riichiState === 'none' ? 'on' : ''}
               disabled={firstTakeOn}
-              onClick={() => patch({ riichiState: 'none', ippatsu: false })}
+              onClick={() => patch({ riichiState: 'none', ippatsu: false, openRiichi: false })}
             >
               なし
             </button>
@@ -100,6 +108,20 @@ export function LuckSheet({
             </button>
           </div>
         </div>
+        {allowOpenRiichi && (
+          <div className="seg-row">
+            <span className="seg-label">オープン</span>
+            <div className="seg">
+              <button
+                className={riichiOn && state.openRiichi ? 'on' : ''}
+                disabled={!riichiOn || firstTakeOn}
+                onClick={() => patch({ openRiichi: !state.openRiichi })}
+              >
+                {state.riichiState === 'double' ? 'オープンダブルリーチ' : 'オープンリーチ'}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="seg-row">
           <span className="seg-label">偶然役</span>
           <div className="seg wrap">
@@ -141,6 +163,7 @@ export function LuckSheet({
                     : {
                         firstTake: true,
                         riichiState: 'none',
+                        openRiichi: false,
                         ippatsu: false,
                         rinshan: false,
                         chankan: false,
@@ -171,7 +194,7 @@ export function LuckSheet({
                 >
                   親が払う
                 </button>
-                {[0, 1, 2].map((n) => (
+                {Array.from({ length: maxKoPayers + 1 }, (_, n) => n).map((n) => (
                   <button
                     key={n}
                     className={state.koPayers === n ? 'on' : ''}
@@ -184,7 +207,7 @@ export function LuckSheet({
               </div>
             ) : (
               <div className="seg">
-                {[1, 2, 3].map((n) => (
+                {Array.from({ length: maxKoPayers }, (_, i) => i + 1).map((n) => (
                   <button
                     key={n}
                     className={state.koPayers === n ? 'on' : ''}
