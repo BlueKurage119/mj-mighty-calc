@@ -804,3 +804,41 @@ describe('隠し牌戦: 振聴とお多福', () => {
     expect(furiten.best!.han).toBe(notFuriten.best!.han - notFuriten.best!.yaku[59])
   })
 })
+
+describe('隠し牌戦: 連風牌が雀頭のとき (PR #27 P2)', () => {
+  const opts = { ...hidden, otafuku: false }
+  // 親 (自風=場風=東)。東東が雀頭、北北北 が暗刻、2s3s の両面ロン
+  // 20符 + 門前ロン10符 + 北の暗刻8符 + 両面0符 = 38符。
+  // 連風牌の雀頭は4符なので 42 -> 50符 (単なる役牌雀頭の2符だと 40 -> 40符 になってしまう)
+  const hand = {
+    ...baseInput,
+    concealed: t('北 北 北 東 東 3p 4p 5p 6p 7p 2s 3s'),
+    winTile: t('4s')[0],
+    seatWind: EAST,
+    roundWind: EAST,
+  }
+
+  it('連風牌の雀頭符4符を失わない', () => {
+    const out = calcAlmighty(hand, opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1) // 役牌 北
+    expect(out.best!.han).toBe(1)
+    expect(out.best!.fu).toBe(50)
+  })
+
+  it('海底/河底が元から付いている場合も符は変わらない', () => {
+    const out = calcAlmighty({ ...hand, lastTile: true }, opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.fu).toBe(50)
+    expect(out.best!.yaku[41]).toBe(1) // 河底撈魚
+    expect(out.best!.han).toBe(2)
+  })
+
+  it('連風牌でない場合は従来どおり (自風=南・場風=東で雀頭は東東)', () => {
+    // 東東は場風の雀頭なので2符。20+10+8+0+2 = 40符
+    const out = calcAlmighty({ ...hand, seatWind: SOUTH }, opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1)
+    expect(out.best!.fu).toBe(40)
+  })
+})

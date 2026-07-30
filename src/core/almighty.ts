@@ -138,6 +138,12 @@ interface WindSlots {
   slot: 'jikaze' | 'bakaze' | null
   /** 差し替えで役を失った風 (足し戻す対象)。元からそのスロットが北なら null */
   displaced: TileId | null
+  /**
+   * 差し替えると雀頭符が変わるため、符だけ差し替えなしの呼び出しから取り直す必要があるか。
+   * 連風牌 (自風=場風) が雀頭のときに立つ: 雀頭符4符には両スロットが要るが、
+   * 北を役牌にするにはどちらか一方を明け渡すしかなく、1回の呼び出しでは両立できない。
+   */
+  recheckFu: boolean
 }
 
 /**
@@ -165,6 +171,7 @@ function northWindSlots(
     roundWind: input.roundWind,
     slot: null,
     displaced: null,
+    recheckFu: false,
   }
   if (!opts.northYakuhai) return plain
   // 自風が北ならエンジンが「自風 北」を付けるので任せる (自風役は無効化されない)
@@ -175,7 +182,13 @@ function northWindSlots(
     // 北スロットとして扱い、45 を無効化対象から外させる
     return opts.roundWindYaku
       ? plain
-      : { seatWind: input.seatWind, roundWind: NORTH, slot: 'bakaze', displaced: null }
+      : {
+          seatWind: input.seatWind,
+          roundWind: NORTH,
+          slot: 'bakaze',
+          displaced: null,
+          recheckFu: false,
+        }
   }
   if (finalCount(NORTH) < 2) return plain // 単騎の1枚などは役にも符にもならない
 
@@ -199,9 +212,12 @@ function northWindSlots(
   else if (jikazeLosesYaku && !bakazeLosesYaku) slot = 'bakaze'
   else slot = 'jikaze'
 
+  // 連風牌が雀頭のとき、どちらのスロットを譲っても雀頭符が4符→2符に落ちる
+  const recheckFu = sameWind && seatCount === 2
+
   return slot === 'jikaze'
-    ? { seatWind: NORTH, roundWind: input.roundWind, slot, displaced: input.seatWind }
-    : { seatWind: input.seatWind, roundWind: NORTH, slot, displaced: input.roundWind }
+    ? { seatWind: NORTH, roundWind: input.roundWind, slot, displaced: input.seatWind, recheckFu }
+    : { seatWind: input.seatWind, roundWind: NORTH, slot, displaced: input.roundWind, recheckFu }
 }
 
 /**
@@ -312,14 +328,11 @@ export function calcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
 
     const concealedIds = input.concealed.map((x) => x.t).concat([sub]).sort((a, b) => a - b)
     const closed = input.isTsumo ? [...concealedIds, input.winTile.t] : concealedIds
-    const r = calcBackend({
+    const backendBase = {
       closed,
       melds: backendMelds,
       ronTile: input.isTsumo ? null : input.winTile.t,
-      seatWind: wind.seatWind,
-      roundWind: wind.roundWind,
       disableRoundWindYaku: !opts.roundWindYaku,
-      northInRoundWindSlot: wind.slot === 'bakaze',
       riichi: input.riichi || input.doubleRiichi,
       doubleRiichi: input.doubleRiichi,
       ippatsu: input.ippatsu,
@@ -328,11 +341,33 @@ export function calcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
       kuitan: opts.kuitan,
       doubleYakuman: opts.doubleYakuman,
       firstTake: input.firstTake && input.isTsumo,
+    }
+    const r = calcBackend({
+      ...backendBase,
+      seatWind: wind.seatWind,
+      roundWind: wind.roundWind,
+      northInRoundWindSlot: wind.slot === 'bakaze',
     })
     if (!r.agari) continue
     if (r.noYaku) {
       hadNoYaku = true
       continue
+    }
+
+    // 連風牌が雀頭のときは雀頭符4符に両スロットが要るため、符だけ差し替えなしで取り直す。
+    // 差分は雀頭符だけ (面子符は風の種類に依らず、平和の否定はどちらの構成でも起きる)。
+    // 北の刻子しか役がない手だと差し替えなしでは「役なし」で符が返らないため、
+    // 海底/河底を立てて必ず役がある状態にする (海底/河底は符に影響しない)。
+    let fu = r.fu
+    if (wind.recheckFu) {
+      const fuRef = calcBackend({
+        ...backendBase,
+        seatWind: input.seatWind,
+        roundWind: input.roundWind,
+        northInRoundWindSlot: false,
+        lastTile: true,
+      })
+      if (fuRef.agari && !fuRef.noYaku) fu = fuRef.fu
     }
 
     const almightyOmote = opts.almightyDora === 'counted' ? countMatches([sub], doraList) : 0
@@ -358,7 +393,7 @@ export function calcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
     }
 
     const payBase = {
-      fu: r.fu,
+      fu,
       yakuman: r.yakuman,
       isTsumo: input.isTsumo,
       mode: opts.payment,
@@ -379,7 +414,7 @@ export function calcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
     }
     const rankTotal = rankHan === han ? payment.total : calcPayment({ ...payBase, han: rankHan }).total
 
-    candidates.push({ tile: sub, yakuman: r.yakuman, han, fu: r.fu, yaku, dora: { omote, ura, aka: akaCount, almighty: almightyOmote + almightyUra }, payment, rankTotal })
+    candidates.push({ tile: sub, yakuman: r.yakuman, han, fu, yaku, dora: { omote, ura, aka: akaCount, almighty: almightyOmote + almightyUra }, payment, rankTotal })
   }
 
   candidates.sort(compareCandidates)
