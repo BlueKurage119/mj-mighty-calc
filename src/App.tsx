@@ -1,11 +1,20 @@
 import { useMemo, useState } from 'react'
 import { calcAlmighty, calcAlmightyFirstTake, type CalcOutcome, type MeldInput, type MeldType } from './core/almighty'
 import { analyzeDiscards, analyzeWaits } from './core/analysis'
-import { PRESETS, type PresetId, type RuleOptions } from './core/options'
+import {
+  PRESETS,
+  defaultKoPayers,
+  maxKoPayersFor,
+  roundWindsFor,
+  seatWindsFor,
+  type PresetId,
+  type RuleOptions,
+} from './core/options'
 import {
   EAST,
-  NORTH,
+  WINDS,
   compareTiles,
+  isUsableTile,
   suitOf,
   tileName,
   type TileId,
@@ -23,7 +32,6 @@ type TenkeyTarget = 'hand' | 'dora' | 'ura' | { meld: number }
 type Popup = null | { kind: 'tenkey'; target: TenkeyTarget } | { kind: 'luck' }
 
 const WIND_LABELS: Record<number, string> = { 28: '東', 29: '南', 30: '西', 31: '北' }
-const WINDS: TileId[] = [EAST, EAST + 1, EAST + 2, NORTH]
 const MELD_LABELS: Record<MeldType, string> = {
   chi: 'チー',
   pon: 'ポン',
@@ -52,11 +60,13 @@ export default function App() {
   const [roundWind, setRoundWind] = useState<TileId>(EAST)
   const [luck, setLuck] = useState<LuckState>({
     riichiState: 'none',
+    openRiichi: false,
     ippatsu: false,
     rinshan: false,
     chankan: false,
     lastTile: false,
     firstTake: false,
+    furiten: false,
     koPayers: 3,
     dealerPays: true,
   })
@@ -67,9 +77,10 @@ export default function App() {
     () => ({ ...PRESETS[presetId].options, ...overrides }),
     [presetId, overrides],
   )
-  const isStandard = options.payment === 'standard'
-  const isDealer = isStandard && seatWind === EAST
+  const seatWinds = seatWindsFor(options)
+  const roundWinds = roundWindsFor(options)
   const riichiOn = luck.riichiState !== 'none'
+  const openRiichiOn = options.openRiichi && riichiOn && luck.openRiichi
   const hasOpenMeld = melds.some((m) => m.type !== 'ankan' && m.tiles.length > 0)
   const activeMelds = melds.filter((m) => m.tiles.length > 0)
   const hasAnyMeld = activeMelds.length > 0
@@ -91,6 +102,9 @@ export default function App() {
   }, [allUsed])
 
   function canUse(tile: TileInstance, extraUsed: Map<TileId, number> | null = null): string | null {
+    if (!isUsableTile(tile.t, options.tileSet)) {
+      return `${tileName(tile.t)}はこのルールでは使用しません`
+    }
     const used = (usedCount.get(tile.t) ?? 0) + (extraUsed?.get(tile.t) ?? 0)
     if (used >= 4) return `${tileName(tile.t)}は4枚使用済みです`
     if (tile.red && redUsed.has(suitOf(tile.t))) return '赤5は各色1枚までです'
@@ -187,6 +201,10 @@ export default function App() {
     } else {
       return '副露は3枚 (槓は4枚) で入力してください'
     }
+    // 自動補完後の牌も含めてルールで使える牌か確認する。
+    // (三麻で五萬のポン、一萬起点のチーで二萬・三萬が生成される等を入力時点で弾く)
+    const unusable = newTiles.find((x) => !isUsableTile(x.t, options.tileSet))
+    if (unusable) return `${tileName(unusable.t)}はこのルールでは使用しません`
     if (newTiles.filter((x) => x.red).length > 1) return '赤5は各色1枚までです'
     // 既存の副露牌を除いた上で使用可能かチェック
     const withoutThis = new Map(usedCount)
@@ -217,7 +235,9 @@ export default function App() {
     setLuck((l) => ({
       ...l,
       firstTake: false,
-      ...(newType !== 'ankan' ? { riichiState: 'none' as const, ippatsu: false } : {}),
+      ...(newType !== 'ankan'
+        ? { riichiState: 'none' as const, ippatsu: false, openRiichi: false }
+        : {}),
     }))
     return null
   }
@@ -294,15 +314,50 @@ export default function App() {
     setTenkeyError(null)
   }
 
+  /**
+   * ルール変更で整合しなくなる入力・状態を正規化する。
+   * プリセット切替・個別トグル・既定値に戻す操作のすべてから呼ぶこと。
+   * これを通さないと、例えば対局人数を4→3にしても luck.koPayers が3のまま残り、
+   * 親なし方式ではツモ払いUIが非表示のため利用者が直せず、ツモの合計が過大になる。
+   */
+  function normalizeForOptions(next: RuleOptions, resetPayers: boolean) {
+    // 牌構成が変わると使えなくなる牌 (三麻の二〜八萬など) が残るため落とす
+    const usable = (x: TileInstance) => isUsableTile(x.t, next.tileSet)
+    setHand((h) => h.filter(usable))
+    setMelds((ms) => ms.filter((m) => m.tiles.every(usable)))
+    setDoraInd((d) => d.filter(usable))
+    setUraInd((u) => u.filter(usable))
+
+    // 選べなくなった風は東に戻す (東風戦を有効にしたときの南場など)
+    const nextSeat = seatWindsFor(next).includes(seatWind) ? seatWind : EAST
+    if (nextSeat !== seatWind) setSeatWind(nextSeat)
+    if (!roundWindsFor(next).includes(roundWind)) setRoundWind(EAST)
+
+    const maxKo = maxKoPayersFor(next, next.payment === 'standard' && nextSeat === EAST)
+    setLuck((l) => ({
+      ...l,
+      // 支払い方式・対局人数が変わるとツモ払い人数の意味自体が変わるため作り直す。
+      // それ以外の変更では利用者の指定 (和了済で払わない家など) を活かして上限に丸めるだけ
+      koPayers: resetPayers ? maxKo : Math.min(l.koPayers, maxKo),
+      openRiichi: next.openRiichi ? l.openRiichi : false,
+    }))
+  }
+
   function selectPreset(id: PresetId) {
     setPresetId(id)
     setOverrides({})
-    const std = PRESETS[id].options.payment === 'standard'
-    setLuck((l) => ({ ...l, koPayers: std && seatWind !== EAST ? 2 : 3 }))
+    normalizeForOptions(PRESETS[id].options, true)
+  }
+
+  function resetOverrides() {
+    setOverrides({})
+    normalizeForOptions(PRESETS[presetId].options, true)
   }
 
   function toggle<K extends keyof RuleOptions>(key: K, value: RuleOptions[K]) {
     setOverrides((o) => ({ ...o, [key]: value }))
+    // 支払い人数の意味が変わる設定だけ人数を作り直す
+    normalizeForOptions({ ...options, [key]: value }, key === 'payment' || key === 'playerCount')
   }
 
   function clearAll() {
@@ -344,6 +399,8 @@ export default function App() {
       roundWind,
       riichi: luck.riichiState === 'riichi',
       doubleRiichi: luck.riichiState === 'double',
+      openRiichi: openRiichiOn,
+      furiten: luck.furiten,
       ippatsu: riichiOn && luck.ippatsu,
       afterKan: false, // 嶺上/搶槓は和了計算時に側別で上書き
       lastTile: luck.lastTile,
@@ -352,7 +409,7 @@ export default function App() {
       koPayers: luck.koPayers,
       dealerPays: luck.dealerPays,
     }),
-    [activeMelds, seatWind, roundWind, luck, riichiOn, doraInd, uraInd],
+    [activeMelds, seatWind, roundWind, luck, riichiOn, openRiichiOn, doraInd, uraInd],
   )
 
   // 13枚相当: 末尾を和了牌としてツモ・ロン両方を計算。和了形でなければ何切る
@@ -435,7 +492,7 @@ export default function App() {
           options={options}
           toggle={toggle}
           presetLabel={PRESETS[presetId].label}
-          onReset={() => setOverrides({})}
+          onReset={resetOverrides}
           onBack={() => setView('main')}
         />
       </div>
@@ -492,7 +549,7 @@ export default function App() {
                 <button
                   key={w}
                   className={options.roundWindYaku && roundWind === w ? 'on' : ''}
-                  disabled={!options.roundWindYaku}
+                  disabled={!options.roundWindYaku || !roundWinds.includes(w)}
                   onClick={() => setRoundWind(w)}
                 >
                   {WIND_LABELS[w]}
@@ -507,9 +564,11 @@ export default function App() {
                 <button
                   key={w}
                   className={seatWind === w ? 'on' : ''}
+                  disabled={!seatWinds.includes(w)}
                   onClick={() => {
                     setSeatWind(w)
-                    if (isStandard) setLuck((l) => ({ ...l, koPayers: w === EAST ? 3 : 2 }))
+                    // ツモ払い人数は画面から設定させないため、自風から作り直す
+                    setLuck((l) => ({ ...l, koPayers: defaultKoPayers(options, w) }))
                   }}
                 >
                   {WIND_LABELS[w]}
@@ -674,7 +733,9 @@ export default function App() {
 
         <button className="card luck-card" onClick={() => setPopup({ kind: 'luck' })}>
           <div className="card-label">立直・偶然役関係</div>
-          <div className="luck-summary">{luckSummary(luck, isStandard, isDealer, seatWind === EAST)}</div>
+          <div className="luck-summary">
+            {luckSummary(luck, options.otafuku, seatWind === EAST)}
+          </div>
         </button>
 
         <div className="result-area">
@@ -737,9 +798,9 @@ export default function App() {
           patch={(p) => setLuck((l) => ({ ...l, ...p }))}
           hasOpenMeld={hasOpenMeld}
           hasAnyMeld={hasAnyMeld}
-          isStandard={isStandard}
-          isDealer={isDealer}
           isEast={seatWind === EAST}
+          allowOpenRiichi={options.openRiichi}
+          hasOtafuku={options.otafuku}
           onClose={() => setPopup(null)}
         />
       )}

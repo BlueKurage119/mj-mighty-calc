@@ -3,7 +3,24 @@ import type { TileId } from './tiles'
 
 // 役ID (riichi-rs-bundlers の Yaku 定数と同じ)
 export const YAKU_ROUND_WINDS = [42, 43, 44, 45]
-export const YAKU_ID = { dora: 53, uradora: 54, akadora: 55 } as const
+/** 場風役を無効にする際、北スロットを共通役牌に使っているときは 45 を残す */
+export const YAKU_ROUND_WINDS_EXCEPT_NORTH = [42, 43, 44]
+/** 場風 東南西北 の役ID起点 (42 + 風牌ID - EAST) */
+export const YAKU_ROUND_WIND_BASE = 42
+/** 自風 東南西北 の役ID起点 (46 + 風牌ID - EAST) */
+export const YAKU_SEAT_WIND_BASE = 46
+export const YAKU_ID = {
+  doubleRiichi: 29,
+  riichi: 36,
+  dora: 53,
+  uradora: 54,
+  akadora: 55,
+  // 56 以降は本アプリ独自の役 (riichi-rs は 0-55 まで)
+  northYakuhai: 56,
+  openRiichi: 57,
+  openDoubleRiichi: 58,
+  otafuku: 59,
+} as const
 
 export interface BackendInput {
   /** 門前部分。ツモの場合は和了牌を末尾に含める。ロンの場合は和了牌を含めない */
@@ -15,6 +32,11 @@ export interface BackendInput {
   roundWind: TileId
   /** 場風役 (役牌:場風) を無効にする */
   disableRoundWindYaku: boolean
+  /**
+   * 共通役牌「役牌 北」のため場風スロットに北を入れているか。
+   * true のとき disableRoundWindYaku でも「場風 北」(45) は無効化しない。
+   */
+  northInRoundWindSlot?: boolean
   riichi: boolean
   doubleRiichi: boolean
   ippatsu: boolean
@@ -65,7 +87,11 @@ export function calcBackend(input: BackendInput): BackendResult {
         allow_kuitan: input.kuitan,
         with_kiriage: false,
         allow_double_yakuman: input.doubleYakuman,
-        disabled_yaku: (input.disableRoundWindYaku ? YAKU_ROUND_WINDS : []) as never,
+        disabled_yaku: (input.disableRoundWindYaku
+          ? input.northInRoundWindSlot
+            ? YAKU_ROUND_WINDS_EXCEPT_NORTH
+            : YAKU_ROUND_WINDS
+          : []) as never,
       },
       calc_hairi: false,
     })

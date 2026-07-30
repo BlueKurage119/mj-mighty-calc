@@ -1,4 +1,4 @@
-/* マテリアルデザイン基調。テーマ: 怒涛=水色系 / 万象=紫系 */
+/* マテリアルデザイン基調。テーマ: 怒涛=水色系 / 万象=紫系 / 隠し牌=深緑系 */
 
 :root {
   font-family: 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic', Roboto, system-ui, sans-serif;
@@ -27,6 +27,15 @@
   --bg: #f7f2fa;
   --sub: #6d5c7d;
   --outline: #d5c8e0;
+}
+
+.app.theme-hidden {
+  --primary: #00796b;
+  --primary-dark: #004d40;
+  --primary-container: #dcefec;
+  --bg: #f2f8f7;
+  --sub: #5a7671;
+  --outline: #c3dbd6;
 }
 
 * {
@@ -165,6 +174,13 @@ button {
 
 .wind-seg.disabled {
   opacity: 0.55;
+}
+
+/* 個別に選べない風 (東風戦の南西北・三人麻雀の北家)。
+   グループ全体が disabled のときは二重に薄くならないよう除外する */
+.wind-seg:not(.disabled) button:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
 }
 
 /* ---------- layout ---------- */
