@@ -152,6 +152,7 @@ function cachedCalcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
     input.riichi,
     input.doubleRiichi,
     !!input.openRiichi,
+    !!input.furiten,
     input.ippatsu,
     input.afterKan,
     input.lastTile,
@@ -252,31 +253,32 @@ export function analyzeDiscards(input: AnalysisInput, opts: RuleOptions): Discar
       // (riichi-rust の hairi 実装は捨て牌インデックスを常にスキップする)、
       // 打牌後の手牌で捨てた牌そのものを和了牌として直接判定し直す必要がある。
       // 和了形になる場合は待ち牌一覧・枚数・点数レンジにも他の待ちと同じ扱いで合流させる。
-      const selfRon = cachedCalcAlmighty(
-        { ...input, concealed: after, winTile: { t: tile }, isTsumo: false, firstTake: false },
-        opts,
-      )
-      const selfTsumo = cachedCalcAlmighty(
-        { ...input, concealed: after, winTile: { t: tile }, isTsumo: true, firstTake: false },
-        opts,
-      )
+      // 判定に使うのは和了形になるかどうか (hasAgariShape) だけで、お多福は懸賞役として
+      // 役の有無が決まった後に加算されるため、ここで渡す furiten の値は結果を変えない。
+      // キャッシュキーを増やさないよう固定値 (furiten: true = お多福なし) を渡す。
+      const probe = { ...input, concealed: after, winTile: { t: tile }, firstTake: false, furiten: true }
+      const selfRon = cachedCalcAlmighty({ ...probe, isTsumo: false }, opts)
+      const selfTsumo = cachedCalcAlmighty({ ...probe, isTsumo: true }, opts)
       const furiten = hasAgariShape(selfRon, selfTsumo)
       if (furiten) ws.add(tile)
 
+      // 打牌後に振聴になる打牌候補はお多福の条件 (振聴なし) を満たさない
+      const waitFuriten = !!input.furiten || furiten
       const waits = [...ws].sort((a, b) => a - b)
       const totals: number[] = []
       let hasNoYakuWait = false
       const validWaits: TileId[] = []
       for (const w of waits) {
         const winTile: TileInstance = { t: w }
-        const ron = cachedCalcAlmighty(
-          { ...input, concealed: after, winTile, isTsumo: false, firstTake: false },
-          opts,
-        )
-        const tsumo = cachedCalcAlmighty(
-          { ...input, concealed: after, winTile, isTsumo: true, firstTake: false },
-          opts,
-        )
+        const base = {
+          ...input,
+          concealed: after,
+          winTile,
+          firstTake: false,
+          furiten: waitFuriten,
+        }
+        const ron = cachedCalcAlmighty({ ...base, isTsumo: false }, opts)
+        const tsumo = cachedCalcAlmighty({ ...base, isTsumo: true }, opts)
         if (!hasAgariShape(ron, tsumo)) continue
         validWaits.push(w)
         if (ron.ok) totals.push(ron.best!.payment.total)

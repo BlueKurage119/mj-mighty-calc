@@ -66,6 +66,7 @@ export default function App() {
     chankan: false,
     lastTile: false,
     firstTake: false,
+    furiten: false,
     koPayers: 3,
     dealerPays: true,
   })
@@ -76,8 +77,6 @@ export default function App() {
     () => ({ ...PRESETS[presetId].options, ...overrides }),
     [presetId, overrides],
   )
-  const isStandard = options.payment === 'standard'
-  const isDealer = isStandard && seatWind === EAST
   const seatWinds = seatWindsFor(options)
   const roundWinds = roundWindsFor(options)
   const riichiOn = luck.riichiState !== 'none'
@@ -202,6 +201,10 @@ export default function App() {
     } else {
       return '副露は3枚 (槓は4枚) で入力してください'
     }
+    // 自動補完後の牌も含めてルールで使える牌か確認する。
+    // (三麻で五萬のポン、一萬起点のチーで二萬・三萬が生成される等を入力時点で弾く)
+    const unusable = newTiles.find((x) => !isUsableTile(x.t, options.tileSet))
+    if (unusable) return `${tileName(unusable.t)}はこのルールでは使用しません`
     if (newTiles.filter((x) => x.red).length > 1) return '赤5は各色1枚までです'
     // 既存の副露牌を除いた上で使用可能かチェック
     const withoutThis = new Map(usedCount)
@@ -397,6 +400,7 @@ export default function App() {
       riichi: luck.riichiState === 'riichi',
       doubleRiichi: luck.riichiState === 'double',
       openRiichi: openRiichiOn,
+      furiten: luck.furiten,
       ippatsu: riichiOn && luck.ippatsu,
       afterKan: false, // 嶺上/搶槓は和了計算時に側別で上書き
       lastTile: luck.lastTile,
@@ -563,9 +567,8 @@ export default function App() {
                   disabled={!seatWinds.includes(w)}
                   onClick={() => {
                     setSeatWind(w)
-                    if (isStandard) {
-                      setLuck((l) => ({ ...l, koPayers: defaultKoPayers(options, w) }))
-                    }
+                    // ツモ払い人数は画面から設定させないため、自風から作り直す
+                    setLuck((l) => ({ ...l, koPayers: defaultKoPayers(options, w) }))
                   }}
                 >
                   {WIND_LABELS[w]}
@@ -730,7 +733,9 @@ export default function App() {
 
         <button className="card luck-card" onClick={() => setPopup({ kind: 'luck' })}>
           <div className="card-label">立直・偶然役関係</div>
-          <div className="luck-summary">{luckSummary(luck, isStandard, isDealer, seatWind === EAST)}</div>
+          <div className="luck-summary">
+            {luckSummary(luck, options.otafuku, seatWind === EAST)}
+          </div>
         </button>
 
         <div className="result-area">
@@ -793,11 +798,9 @@ export default function App() {
           patch={(p) => setLuck((l) => ({ ...l, ...p }))}
           hasOpenMeld={hasOpenMeld}
           hasAnyMeld={hasAnyMeld}
-          isStandard={isStandard}
-          isDealer={isDealer}
           isEast={seatWind === EAST}
           allowOpenRiichi={options.openRiichi}
-          maxKoPayers={maxKoPayersFor(options, isDealer)}
+          hasOtafuku={options.otafuku}
           onClose={() => setPopup(null)}
         />
       )}

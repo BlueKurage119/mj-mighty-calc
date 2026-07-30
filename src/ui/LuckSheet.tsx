@@ -14,23 +14,18 @@ export interface LuckState {
   lastTile: boolean
   /** 配牌時和了 (天和・地和)。ツモ限定で、他の立直・偶然役とは排他 */
   firstTake: boolean
+  /** 振聴。お多福は「振聴なしで5面張以上」が条件なので、真ならお多福が付かない */
+  furiten: boolean
+  /**
+   * ツモ時に支払う子の人数と、親が支払うか。
+   * 一局で和了るのは1人だけなので画面からは設定させず、ルール (人数・支払い方式・自風)
+   * から導出した値を入れる。三人麻雀ではこれがツモ損 (親+子1人 / 子2人) になる。
+   */
   koPayers: number
   dealerPays: boolean
 }
 
-/** ツモ払い設定の表示 (通常方式のみ)。例: "3人" / " 親+子2人" / " 親のみ" / " 子2人" */
-function tsumoPayLabel(s: LuckState, isDealer: boolean): string {
-  if (isDealer) return `${s.koPayers}人`
-  if (s.dealerPays) return s.koPayers >= 1 ? ` 親+子${s.koPayers}人` : ' 親のみ'
-  return ` 子${s.koPayers}人`
-}
-
-export function luckSummary(
-  s: LuckState,
-  isStandard = false,
-  isDealer = false,
-  isEast = false,
-): string {
+export function luckSummary(s: LuckState, hasOtafuku = false, isEast = false): string {
   const parts: string[] = []
   if (s.firstTake) parts.push(isEast ? '天和' : '地和')
   if (s.riichiState === 'riichi') parts.push(s.openRiichi ? 'オープンリーチ' : '立直')
@@ -39,7 +34,7 @@ export function luckSummary(
   if (s.rinshan) parts.push('嶺上')
   if (s.chankan) parts.push('搶槓')
   if (s.lastTile) parts.push('海底/河底')
-  if (isStandard) parts.push(`ツモ払い${tsumoPayLabel(s, isDealer)}`)
+  if (hasOtafuku && s.furiten) parts.push('振聴')
   return parts.length > 0 ? parts.join('・') : 'なし'
 }
 
@@ -48,11 +43,9 @@ export function LuckSheet({
   patch,
   hasOpenMeld,
   hasAnyMeld,
-  isStandard,
-  isDealer,
   isEast,
   allowOpenRiichi,
-  maxKoPayers,
+  hasOtafuku,
   onClose,
 }: {
   state: LuckState
@@ -60,15 +53,12 @@ export function LuckSheet({
   hasOpenMeld: boolean
   /** 副露 (暗槓含む) が1つでもあるか。天和・地和は副露があると成立しない */
   hasAnyMeld: boolean
-  /** 通常(親あり)方式か */
-  isStandard: boolean
-  isDealer: boolean
-  /** 自風が東家か (天和/地和のラベル切り替えに使用。isDealerは方式限定の意味のため流用しない) */
+  /** 自風が東家か (天和/地和のラベル切り替えに使用) */
   isEast: boolean
   /** オープンリーチのあるルールか */
   allowOpenRiichi: boolean
-  /** ツモ時に支払う子の最大人数 (親は他家全員、子は親を除いた他家の数) */
-  maxKoPayers: number
+  /** お多福のあるルールか (振聴トグルの表示可否) */
+  hasOtafuku: boolean
   onClose: () => void
 }) {
   const riichiOn = state.riichiState !== 'none'
@@ -176,54 +166,24 @@ export function LuckSheet({
             </button>
           </div>
         </div>
-        {isStandard && (
+        {hasOtafuku && (
           <div className="seg-row">
-            <span className="seg-label">ツモ払い</span>
-            {!isDealer ? (
-              <div className="seg wrap">
-                <button
-                  className={state.dealerPays ? 'on' : ''}
-                  onClick={() => {
-                    const nextDealerPays = !state.dealerPays
-                    patch(
-                      !nextDealerPays && state.koPayers === 0
-                        ? { dealerPays: nextDealerPays, koPayers: 1 }
-                        : { dealerPays: nextDealerPays },
-                    )
-                  }}
-                >
-                  親が払う
-                </button>
-                {Array.from({ length: maxKoPayers + 1 }, (_, n) => n).map((n) => (
-                  <button
-                    key={n}
-                    className={state.koPayers === n ? 'on' : ''}
-                    disabled={n === 0 && !state.dealerPays}
-                    onClick={() => patch({ koPayers: n })}
-                  >
-                    子{n}人
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="seg">
-                {Array.from({ length: maxKoPayers }, (_, i) => i + 1).map((n) => (
-                  <button
-                    key={n}
-                    className={state.koPayers === n ? 'on' : ''}
-                    onClick={() => patch({ koPayers: n })}
-                  >
-                    {n}人
-                  </button>
-                ))}
-              </div>
-            )}
+            <span className="seg-label">振聴</span>
+            <div className="seg">
+              <button
+                className={state.furiten ? 'on' : ''}
+                onClick={() => patch({ furiten: !state.furiten })}
+              >
+                振聴 (お多福なし)
+              </button>
+            </div>
           </div>
         )}
         <p className="sheet-note">
           天和・地和はツモ和了のみ計算します(ロン側は非表示)。
           嶺上開花はツモ側、搶槓はロン側の結果にのみ反映されます。
-          {isStandard && 'ツモ払いの人数は和了済を除いた支払い相手の数です。'}
+          {hasOtafuku &&
+            'お多福は振聴なしが条件のため、振聴をONにするとお多福が付きません(ロンは振聴では和了できないため、ロン側は参考表示です)。'}
         </p>
       </div>
     </div>

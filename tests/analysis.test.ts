@@ -382,10 +382,35 @@ describe('隠し牌戦の分析', () => {
       // 打牌候補と待ちの集合はお多福の有無で変わらない
       expect(d.waits).toEqual(plain.waits)
       if (!d.scoreRange || !plain.scoreRange) continue
-      // 5面張以上の打牌はお多福で点数が上がる
-      if (d.waits.length >= 5) expect(d.scoreRange.max).toBeGreaterThan(plain.scoreRange.max)
-      else expect(d.scoreRange.max).toBe(plain.scoreRange.max)
+      // 5面張以上かつ振聴にならない打牌だけお多福で点数が上がる
+      if (d.waits.length >= 5 && !d.furiten) {
+        expect(d.scoreRange.max).toBeGreaterThan(plain.scoreRange.max)
+      } else {
+        expect(d.scoreRange.max).toBe(plain.scoreRange.max)
+      }
     }
+  })
+
+  it('振聴になる打牌はお多福が付かない', () => {
+    const concealed = t('2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s 7s 9s')
+    const out = analyzeDiscards({ ...baseInput, concealed }, hidden)
+    const furitenWide = out.discards.filter((d) => d.furiten && d.waits.length >= 5)
+    // この形は万能牌のおかげで待ちが広く、切った牌自身も待ちに含まれる (振聴) 候補が出る
+    expect(furitenWide.length).toBeGreaterThan(0)
+    const noOta = analyzeDiscards({ ...baseInput, concealed }, { ...hidden, otafuku: false })
+    for (const d of furitenWide) {
+      const plain = noOta.discards.find((x) => x.tile === d.tile)!
+      expect(d.scoreRange).toEqual(plain.scoreRange)
+    }
+  })
+
+  it('画面側の振聴指定でも待ち分析からお多福が消える', () => {
+    const concealed = t('2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s 7s')
+    const on = analyzeWaits({ ...baseInput, concealed }, hidden)
+    const off = analyzeWaits({ ...baseInput, concealed, furiten: true }, hidden)
+    expect(on.waits.map((w) => w.tile)).toEqual(off.waits.map((w) => w.tile))
+    expect(on.waits.some((w) => (w.tsumo?.yaku[59] ?? 0) > 0)).toBe(true)
+    expect(off.waits.some((w) => (w.tsumo?.yaku[59] ?? 0) > 0)).toBe(false)
   })
 
   it('打牌候補の待ち種類数はお多福の翻数と整合する (面張数 = お多福 + 4)', () => {

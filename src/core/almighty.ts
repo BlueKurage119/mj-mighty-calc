@@ -39,6 +39,8 @@ export interface HandInput {
   doubleRiichi: boolean
   /** オープンリーチ (立直/W立直と併用。役表示を差し替えて+1翻する) */
   openRiichi?: boolean
+  /** 振聴。お多福は「振聴なしで5面張以上」が条件なので、真ならお多福を付けない */
+  furiten?: boolean
   ippatsu: boolean
   afterKan: boolean // 嶺上開花(ツモ) / 搶槓(ロン)
   lastTile: boolean // 海底/河底
@@ -132,8 +134,10 @@ function countMatches(tiles: TileId[], doraList: TileId[]): number {
 interface WindSlots {
   seatWind: TileId
   roundWind: TileId
-  /** 北を入れたスロット (差し替えなしなら null) */
+  /** 北が役牌として入っているスロット (エンジン任せで良い場合は null) */
   slot: 'jikaze' | 'bakaze' | null
+  /** 差し替えで役を失った風 (足し戻す対象)。元からそのスロットが北なら null */
+  displaced: TileId | null
 }
 
 /**
@@ -156,9 +160,23 @@ function northWindSlots(
   opts: RuleOptions,
   finalCount: (t: TileId) => number,
 ): WindSlots {
-  const plain: WindSlots = { seatWind: input.seatWind, roundWind: input.roundWind, slot: null }
+  const plain: WindSlots = {
+    seatWind: input.seatWind,
+    roundWind: input.roundWind,
+    slot: null,
+    displaced: null,
+  }
   if (!opts.northYakuhai) return plain
-  if (input.seatWind === NORTH || input.roundWind === NORTH) return plain // 既に役牌
+  // 自風が北ならエンジンが「自風 北」を付けるので任せる (自風役は無効化されない)
+  if (input.seatWind === NORTH) return plain
+  if (input.roundWind === NORTH) {
+    // 場風が北の場合、場風役が有効ならエンジン任せでよい。
+    // 無効 (roundWindYaku=false) だと「場風 北」まで一緒に消えて北が役牌でなくなるため、
+    // 北スロットとして扱い、45 を無効化対象から外させる
+    return opts.roundWindYaku
+      ? plain
+      : { seatWind: input.seatWind, roundWind: NORTH, slot: 'bakaze', displaced: null }
+  }
   if (finalCount(NORTH) < 2) return plain // 単騎の1枚などは役にも符にもならない
 
   const sameWind = input.seatWind === input.roundWind
@@ -182,8 +200,8 @@ function northWindSlots(
   else slot = 'jikaze'
 
   return slot === 'jikaze'
-    ? { seatWind: NORTH, roundWind: input.roundWind, slot }
-    : { seatWind: input.seatWind, roundWind: NORTH, slot }
+    ? { seatWind: NORTH, roundWind: input.roundWind, slot, displaced: input.seatWind }
+    : { seatWind: input.seatWind, roundWind: NORTH, slot, displaced: input.roundWind }
 }
 
 /**
@@ -194,7 +212,6 @@ function northWindSlots(
  */
 function applyNorthYakuhai(
   yaku: Record<number, number>,
-  input: HandInput,
   opts: RuleOptions,
   wind: WindSlots,
   finalCount: (t: TileId) => number,
@@ -206,10 +223,11 @@ function applyNorthYakuhai(
     yaku[YAKU_ID.northYakuhai] = yaku[northId]
     delete yaku[northId]
   }
-  const displaced = wind.slot === 'jikaze' ? input.seatWind : input.roundWind
-  if (finalCount(displaced) < 3) return 0
+  // 元からそのスロットが北なら退避させた風はない
+  if (wind.displaced === null) return 0
+  if (finalCount(wind.displaced) < 3) return 0
   if (wind.slot === 'bakaze' && !opts.roundWindYaku) return 0 // 場風役はもともと無効
-  const displacedId = base + (displaced - EAST)
+  const displacedId = base + (wind.displaced - EAST)
   yaku[displacedId] = (yaku[displacedId] ?? 0) + 1
   return 1
 }
@@ -264,7 +282,8 @@ export function calcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
 
   // お多福: 面張数は「万能牌をどの牌と見るか」に依らず手牌だけで決まるため、置換ループの外で1回だけ求める。
   // 配牌時和了 (天和・地和) は待ちが存在しないため対象外 (concealed も聴牌形ではない)。
-  const otafuku = opts.otafuku && !input.firstTake
+  // 振聴のときは「振聴なしで5面張以上」の条件を満たさないため付かない。
+  const otafuku = opts.otafuku && !input.firstTake && !input.furiten
     ? otafukuHan(
         enumerateWaits({
           concealedIds: input.concealed.map((x) => x.t),
@@ -326,7 +345,7 @@ export function calcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
 
     const yaku: Record<number, number> = { ...r.yaku }
     // 風スロット差し替えの後始末 (北の役名付け替えと、退避させた風の役の復元)
-    const windHan = isYakuman ? 0 : applyNorthYakuhai(yaku, input, opts, wind, finalCount)
+    const windHan = isYakuman ? 0 : applyNorthYakuhai(yaku, opts, wind, finalCount)
     const openHan = input.openRiichi && !isYakuman ? applyOpenRiichi(yaku) : 0
     const otafukuHanForHand = isYakuman ? 0 : otafuku
     const han = r.han + doraHan + windHan + openHan + otafukuHanForHand

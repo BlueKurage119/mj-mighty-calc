@@ -656,3 +656,151 @@ describe('隠し牌戦: 三麻のツモ損支払い', () => {
     expect(p.total).toBe(16000)
   })
 })
+
+describe('隠し牌戦: 風牌を鳴いた場合', () => {
+  const opts = { ...hidden, otafuku: false }
+  // 副露1組なら門前は9枚。万能牌は 9s と対子になるしかない形にして解釈を固定する
+  const melded = (meldTiles: string, type: 'pon' | 'minkan' | 'ankan' = 'pon') => ({
+    ...baseInput,
+    concealed: t('2p 3p 4p 5p 6p 2s 3s 4s 9s'),
+    melds: [{ type, tiles: t(meldTiles) } as const],
+    winTile: t('7p')[0],
+    seatWind: SOUTH,
+  })
+  // 副露2組なら門前は6枚
+  const melded2 = (a: string, b: string) => ({
+    ...baseInput,
+    concealed: t('2p 3p 4p 5p 6p 9s'),
+    melds: [
+      { type: 'pon', tiles: t(a) } as const,
+      { type: 'pon', tiles: t(b) } as const,
+    ],
+    winTile: t('7p')[0],
+    seatWind: SOUTH,
+  })
+
+  it('北のポン: 「役牌 北」1翻 (門前ではなくなるので門前役は付かない)', () => {
+    const out = calcAlmighty(melded('北 北 北'), opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1) // 役牌 北
+    expect(out.best!.han).toBe(1)
+    // ルールを切ると役なしになる (北だけが役の手)
+    expect(calcAlmighty(melded('北 北 北'), { ...opts, northYakuhai: false }).ok).toBe(false)
+  })
+
+  it('北の明槓・暗槓: どちらも「役牌 北」1翻', () => {
+    for (const type of ['minkan', 'ankan'] as const) {
+      const out = calcAlmighty(melded('北 北 北 北', type), opts)
+      expect(out.ok, type).toBe(true)
+      expect(out.best!.yaku[56], type).toBe(1)
+    }
+  })
+
+  it('自風のポン: 「自風 南」1翻 (北の差し替えは起きない)', () => {
+    const out = calcAlmighty(melded('南 南 南'), opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[47]).toBe(1) // 自風 南
+    expect(out.best!.yaku[56]).toBeUndefined()
+  })
+
+  it('場風のポン: 「場風 東」1翻', () => {
+    const out = calcAlmighty(melded('東 東 東'), opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[42]).toBe(1) // 場風 東
+  })
+
+  it('連風牌 (自風=場風=東) のポン: 場風+自風で2翻', () => {
+    const out = calcAlmighty({ ...melded('東 東 東'), seatWind: EAST }, opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[42]).toBe(1) // 場風 東
+    expect(out.best!.yaku[46]).toBe(1) // 自風 東
+    expect(out.best!.han).toBe(2)
+  })
+
+  it('北ポン + 自風ポン: 両方の翻が付く (差し替えで自風が消えない)', () => {
+    const out = calcAlmighty(melded2('北 北 北', '南 南 南'), opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1) // 役牌 北
+    expect(out.best!.yaku[47]).toBe(1) // 自風 南
+    expect(out.best!.han).toBe(2)
+  })
+
+  it('北ポン + 場風ポン: 両方の翻が付く (差し替えで場風が消えない)', () => {
+    const out = calcAlmighty(melded2('北 北 北', '東 東 東'), opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1) // 役牌 北
+    expect(out.best!.yaku[42]).toBe(1) // 場風 東
+    expect(out.best!.han).toBe(2)
+  })
+
+  it('北ポン + 連風牌ポン (自風=場風=東): 3翻', () => {
+    const out = calcAlmighty({ ...melded2('北 北 北', '東 東 東'), seatWind: EAST }, opts)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1) // 役牌 北
+    expect(out.best!.yaku[42]).toBe(1) // 場風 東
+    expect(out.best!.yaku[46]).toBe(1) // 自風 東
+    expect(out.best!.han).toBe(3)
+  })
+})
+
+describe('隠し牌戦: 場風が北のとき (手動オーバーライドでのみ発生)', () => {
+  const tripletHand = {
+    ...baseInput,
+    concealed: t('北 北 北 2p 3p 4p 5p 6p 7p 2s 3s 4s'),
+    winTile: t('4s')[0],
+    seatWind: SOUTH,
+    roundWind: 31, // 北場
+  }
+  const base = { ...hidden, otafuku: false, roundWindEastOnly: false }
+
+  it('場風役が有効ならエンジンが「場風 北」を付ける', () => {
+    const out = calcAlmighty(tripletHand, base)
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[45]).toBe(1) // 場風 北
+    expect(out.best!.han).toBe(1)
+  })
+
+  it('場風役が無効でも北の刻子は「役牌 北」1翻として残る (PR #27 P2)', () => {
+    // 場風役の無効化 (42-45) で「場風 北」まで消え、北が役牌でなくなっていた
+    const out = calcAlmighty(tripletHand, { ...base, roundWindYaku: false })
+    expect(out.ok).toBe(true)
+    expect(out.best!.yaku[56]).toBe(1) // 役牌 北
+    expect(out.best!.han).toBe(1)
+    // ルールを切れば従来どおり役なし
+    expect(calcAlmighty(tripletHand, { ...base, roundWindYaku: false, northYakuhai: false }).ok)
+      .toBe(false)
+  })
+
+  it('北の雀頭の符は場風役の有効・無効に依らない (符は disabled_yaku の対象外)', () => {
+    // 2p[3p]4p 5p6p7p 白白白 2s3s4s 北北 を嵌張ロン (万能牌=北)
+    const pairHand = {
+      ...baseInput,
+      concealed: t('2p 4p 5p 6p 7p 白 白 白 2s 3s 4s 北'),
+      winTile: t('3p')[0],
+      seatWind: SOUTH,
+    }
+    // 20符 + 門前ロン10符 + 白の暗刻8符 + 嵌張2符 = 40符、役牌雀頭なら +2 で 42 -> 50符
+    expect(calcAlmighty({ ...pairHand, roundWind: 31 }, base).best!.fu).toBe(50)
+    expect(calcAlmighty({ ...pairHand, roundWind: 31 }, { ...base, roundWindYaku: false }).best!.fu)
+      .toBe(50)
+    // 場風が東でも共通役牌のため差し替えで同じ50符になる
+    expect(calcAlmighty(pairHand, base).best!.fu).toBe(50)
+    // 北を役牌にしないルールなら雀頭符が付かず40符
+    expect(calcAlmighty(pairHand, { ...base, northYakuhai: false }).best!.fu).toBe(40)
+  })
+})
+
+describe('隠し牌戦: 振聴とお多福', () => {
+  const concealed = t('2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s 7s')
+  const hand = { ...baseInput, concealed, winTile: t('7s')[0], seatWind: SOUTH, isTsumo: true }
+
+  it('振聴ならお多福が付かない', () => {
+    const notFuriten = calcAlmighty(hand, hidden)
+    const furiten = calcAlmighty({ ...hand, furiten: true }, hidden)
+    expect(notFuriten.ok).toBe(true)
+    expect(furiten.ok).toBe(true)
+    expect(notFuriten.best!.yaku[59]).toBeGreaterThan(0)
+    expect(furiten.best!.yaku[59]).toBeUndefined()
+    expect(furiten.best!.han).toBe(notFuriten.best!.han - notFuriten.best!.yaku[59])
+  })
+})
