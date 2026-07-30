@@ -272,7 +272,10 @@ export function calcAlmighty(input: HandInput, opts: RuleOptions): CalcOutcome {
 
   const isDealer = opts.payment === 'standard' && input.seatWind === EAST
   const doraList = input.doraIndicators.map((x) => doraFromIndicator(x.t, opts.tileSet))
-  const uraList = input.riichi
+  // 裏ドラは立直・W立直のどちらでも乗る。UI は W立直のとき riichi=false /
+  // doubleRiichi=true を渡すため、両方を見ないと W立直で裏ドラが落ちる
+  const riichiDeclared = input.riichi || input.doubleRiichi
+  const uraList = riichiDeclared
     ? input.uraIndicators.map((x) => doraFromIndicator(x.t, opts.tileSet))
     : []
 

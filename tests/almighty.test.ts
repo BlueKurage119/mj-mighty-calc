@@ -610,13 +610,35 @@ describe('隠し牌戦: オープンリーチ', () => {
     expect(open.best!.dora.ura).toBeGreaterThan(0)
   })
 
+  // UI は W立直のとき riichi=false / doubleRiichi=true を渡す (App.tsx の baseInput と同じ形)
   it('W立直をオープンダブルリーチ3翻に差し替えて+1翻する', () => {
-    const plain = calcAlmighty({ ...hand, doubleRiichi: true, riichi: true }, opts)
-    const open = calcAlmighty({ ...hand, doubleRiichi: true, riichi: true, openRiichi: true }, opts)
+    const plain = calcAlmighty({ ...hand, doubleRiichi: true }, opts)
+    const open = calcAlmighty({ ...hand, doubleRiichi: true, openRiichi: true }, opts)
     expect(plain.best!.yaku[29]).toBe(2) // ダブル立直
     expect(open.best!.yaku[29]).toBeUndefined()
     expect(open.best!.yaku[58]).toBe(3) // オープンダブルリーチ
     expect(open.best!.han).toBe(plain.best!.han + 1)
+  })
+
+  it('W立直でも裏ドラが乗る (riichi=false / doubleRiichi=true で渡される)', () => {
+    const withUra = calcAlmighty({ ...hand, doubleRiichi: true }, opts)
+    const noUra = calcAlmighty({ ...hand, doubleRiichi: true, uraIndicators: [] }, opts)
+    expect(withUra.best!.dora.ura).toBeGreaterThan(0)
+    expect(withUra.best!.yaku[54]).toBe(withUra.best!.dora.ura) // 裏ドラ
+    expect(withUra.best!.han).toBe(noUra.best!.han + withUra.best!.dora.ura)
+  })
+
+  it('オープンダブルリーチでも裏ドラが乗る', () => {
+    const open = calcAlmighty({ ...hand, doubleRiichi: true, openRiichi: true }, opts)
+    const plain = calcAlmighty({ ...hand, doubleRiichi: true }, opts)
+    expect(open.best!.dora.ura).toBe(plain.best!.dora.ura)
+    expect(open.best!.dora.ura).toBeGreaterThan(0)
+  })
+
+  it('立直していなければ裏ドラは乗らない', () => {
+    const out = calcAlmighty(hand, opts)
+    expect(out.best!.dora.ura).toBe(0)
+    expect(out.best!.yaku[54]).toBeUndefined()
   })
 })
 
