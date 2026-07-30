@@ -17,6 +17,9 @@ export const CHUN = 34
 
 export const ALL_TILES: TileId[] = Array.from({ length: 34 }, (_, i) => i + 1)
 
+/** 風牌 東南西北 */
+export const WINDS: TileId[] = [EAST, SOUTH, WEST, NORTH]
+
 /** 使用する牌の種類。'sanma' は三人麻雀 (二〜八萬を抜く) */
 export type TileSet = 'all' | 'sanma'
 

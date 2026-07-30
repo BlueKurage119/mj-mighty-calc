@@ -1,10 +1,18 @@
 import { useMemo, useState } from 'react'
 import { calcAlmighty, calcAlmightyFirstTake, type CalcOutcome, type MeldInput, type MeldType } from './core/almighty'
 import { analyzeDiscards, analyzeWaits } from './core/analysis'
-import { PRESETS, type PresetId, type RuleOptions } from './core/options'
+import {
+  PRESETS,
+  defaultKoPayers,
+  maxKoPayersFor,
+  roundWindsFor,
+  seatWindsFor,
+  type PresetId,
+  type RuleOptions,
+} from './core/options'
 import {
   EAST,
-  NORTH,
+  WINDS,
   compareTiles,
   isUsableTile,
   suitOf,
@@ -24,28 +32,6 @@ type TenkeyTarget = 'hand' | 'dora' | 'ura' | { meld: number }
 type Popup = null | { kind: 'tenkey'; target: TenkeyTarget } | { kind: 'luck' }
 
 const WIND_LABELS: Record<number, string> = { 28: '東', 29: '南', 30: '西', 31: '北' }
-const WINDS: TileId[] = [EAST, EAST + 1, EAST + 2, NORTH]
-
-/** 選べる自風。三人麻雀に北家はいない */
-function seatWindsFor(options: RuleOptions): TileId[] {
-  return options.playerCount === 3 ? WINDS.filter((w) => w !== NORTH) : WINDS
-}
-
-/** 選べる場風。東風戦は東のみ */
-function roundWindsFor(options: RuleOptions): TileId[] {
-  return options.roundWindEastOnly ? [EAST] : WINDS
-}
-
-/** ツモ時に支払う子の最大人数 (親は他家全員、子は親を除いた他家の数) */
-function maxKoPayersFor(options: RuleOptions, isDealer: boolean): number {
-  return isDealer ? options.playerCount - 1 : options.playerCount - 2
-}
-
-/** そのルール・自風での既定のツモ払い人数 (三麻はツモ損になる) */
-function defaultKoPayers(options: RuleOptions, seatWind: TileId): number {
-  if (options.payment !== 'standard') return options.playerCount - 1
-  return maxKoPayersFor(options, seatWind === EAST)
-}
 const MELD_LABELS: Record<MeldType, string> = {
   chi: 'チー',
   pon: 'ポン',
@@ -325,11 +311,13 @@ export default function App() {
     setTenkeyError(null)
   }
 
-  function selectPreset(id: PresetId) {
-    const next = PRESETS[id].options
-    setPresetId(id)
-    setOverrides({})
-
+  /**
+   * ルール変更で整合しなくなる入力・状態を正規化する。
+   * プリセット切替・個別トグル・既定値に戻す操作のすべてから呼ぶこと。
+   * これを通さないと、例えば対局人数を4→3にしても luck.koPayers が3のまま残り、
+   * 親なし方式ではツモ払いUIが非表示のため利用者が直せず、ツモの合計が過大になる。
+   */
+  function normalizeForOptions(next: RuleOptions, resetPayers: boolean) {
     // 牌構成が変わると使えなくなる牌 (三麻の二〜八萬など) が残るため落とす
     const usable = (x: TileInstance) => isUsableTile(x.t, next.tileSet)
     setHand((h) => h.filter(usable))
@@ -337,20 +325,36 @@ export default function App() {
     setDoraInd((d) => d.filter(usable))
     setUraInd((u) => u.filter(usable))
 
-    // 選べなくなった風は東に戻す
+    // 選べなくなった風は東に戻す (東風戦を有効にしたときの南場など)
     const nextSeat = seatWindsFor(next).includes(seatWind) ? seatWind : EAST
     if (nextSeat !== seatWind) setSeatWind(nextSeat)
     if (!roundWindsFor(next).includes(roundWind)) setRoundWind(EAST)
 
+    const maxKo = maxKoPayersFor(next, next.payment === 'standard' && nextSeat === EAST)
     setLuck((l) => ({
       ...l,
-      koPayers: defaultKoPayers(next, nextSeat),
+      // 支払い方式・対局人数が変わるとツモ払い人数の意味自体が変わるため作り直す。
+      // それ以外の変更では利用者の指定 (和了済で払わない家など) を活かして上限に丸めるだけ
+      koPayers: resetPayers ? maxKo : Math.min(l.koPayers, maxKo),
       openRiichi: next.openRiichi ? l.openRiichi : false,
     }))
   }
 
+  function selectPreset(id: PresetId) {
+    setPresetId(id)
+    setOverrides({})
+    normalizeForOptions(PRESETS[id].options, true)
+  }
+
+  function resetOverrides() {
+    setOverrides({})
+    normalizeForOptions(PRESETS[presetId].options, true)
+  }
+
   function toggle<K extends keyof RuleOptions>(key: K, value: RuleOptions[K]) {
     setOverrides((o) => ({ ...o, [key]: value }))
+    // 支払い人数の意味が変わる設定だけ人数を作り直す
+    normalizeForOptions({ ...options, [key]: value }, key === 'payment' || key === 'playerCount')
   }
 
   function clearAll() {
@@ -484,7 +488,7 @@ export default function App() {
           options={options}
           toggle={toggle}
           presetLabel={PRESETS[presetId].label}
-          onReset={() => setOverrides({})}
+          onReset={resetOverrides}
           onBack={() => setView('main')}
         />
       </div>

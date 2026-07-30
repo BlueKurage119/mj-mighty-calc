@@ -1,5 +1,5 @@
 // ルール設定 (揺れをトグル化) とプリセット
-import type { TileSet } from './tiles'
+import { EAST, NORTH, WINDS, type TileId, type TileSet } from './tiles'
 
 export interface RuleOptions {
   /** 支払い方式: 怒涛の戦は親なし */
@@ -93,4 +93,33 @@ export const PRESETS: Record<PresetId, { label: string; options: RuleOptions }> 
       doubleYakuman: true,
     },
   },
+}
+
+// ---------- ルールから決まる選択肢 (UI と正規化処理で共用するため純関数として置く) ----------
+
+/** 選べる自風。三人麻雀に北家はいない */
+export function seatWindsFor(options: RuleOptions): TileId[] {
+  return options.playerCount === 3 ? WINDS.filter((w) => w !== NORTH) : WINDS
+}
+
+/** 選べる場風。東風戦は東のみ */
+export function roundWindsFor(options: RuleOptions): TileId[] {
+  return options.roundWindEastOnly ? [EAST] : WINDS
+}
+
+/**
+ * ツモ時に支払う子の人数の上限。
+ * 親なし方式は全員が子なので他家全員、通常方式は親が別枠なので親を除いた他家の数。
+ */
+export function maxKoPayersFor(options: RuleOptions, isDealer: boolean): number {
+  if (options.payment !== 'standard') return options.playerCount - 1
+  return isDealer ? options.playerCount - 1 : options.playerCount - 2
+}
+
+/**
+ * そのルール・自風での既定のツモ払い人数 (= 全員が支払う場合の人数)。
+ * 三人麻雀ではこれがそのままツモ損 (親+子1人 / 子2人) になる。
+ */
+export function defaultKoPayers(options: RuleOptions, seatWind: TileId): number {
+  return maxKoPayersFor(options, options.payment === 'standard' && seatWind === EAST)
 }
